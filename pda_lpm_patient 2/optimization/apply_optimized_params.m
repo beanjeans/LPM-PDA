@@ -58,7 +58,8 @@ for k = 1:length(opt_config.param_names)
         case 'C_ao'
             params_opt.C_ao = val;
         case 'R_pa'
-            params_opt.R_pa = val;
+            params.R_pa       = val;
+            params.R_pv_veins = val;  % Preserve the symmetric pulmonary-resistance assumption
     end
 end
 

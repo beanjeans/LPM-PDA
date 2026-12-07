@@ -65,7 +65,8 @@ for k = 1:length(opt_config.param_names)
         case 'C_ao'
             params.C_ao = val;
         case 'R_pa'
-            params.R_pa = val;
+            params.R_pa       = val;
+            params.R_pv_veins = val;  % Preserve the symmetric pulmonary-resistance assumption
     end
 end
 
@@ -216,6 +217,8 @@ end
 clin_dP_PDA = clinical.dP_pda_mmHg;
 Pao_wave = X_sol(:, params_coa.idx.P_ao);
 Ppa_wave = X_sol(:, params_coa.idx.P_pa);
+% Patient 2 has a measured left-to-right PDA shunt.
+% Use the positive aorta-to-pulmonary pressure gradient.
 sim_dP_PDA = max(Pao_wave - Ppa_wave);
 if w.dP_PDA > 0 && isfinite(clin_dP_PDA) && clin_dP_PDA ~= 0 && isfinite(sim_dP_PDA)
     norm_dP_PDA = max(abs(clin_dP_PDA), 0.5);

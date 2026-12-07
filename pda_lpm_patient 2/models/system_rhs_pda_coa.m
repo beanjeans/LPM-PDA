@@ -100,12 +100,14 @@ Q_coa       = X(idx.Q_coa);          % [mL/s] — CoA segment flow
 [Q_tv, Q_pv_valve, Q_mv, Q_av] = valve_model(P_ra, P_rv, P_pa, P_la, P_lv, P_ao, params);
 
 %% 3. Systemic flows
-% Upper body (proximal, drains to systemic veins from proximal aorta)
-Q_sys_upper = (P_ao - P_sys) / params.R_systemic;            % [mL/s]
-% Lower body (distal, drains from distal aorta post-CoA)
-Q_sys_lower = (P_ao_dist - P_sys) / params.R_systemic;       % [mL/s]
+% Lower-body flow from the distal aorta into the systemic compartment
+Q_sys_lower = (P_ao_dist - P_sys) / params.R_systemic;
+
+% Systemic venous return from the systemic compartment to the right atrium
+Q_sys_return = (P_sys - P_ra) / params.R_systemic;
+
 % Pulmonary venous return
-Q_pv_return = (P_pv - P_la) / params.R_pv_veins;             % [mL/s]
+Q_pv_return = (P_pv - P_la) / params.R_pv_veins;
 
 %% 4. CoA pressure drop — viscous + turbulent (Ref [2] Eq. 3–5)
 % DeltaP = R_viscous * Q + K_turb * Q * |Q|

@@ -92,22 +92,24 @@ opt_bounds = [
 
 %% A4. Objective mode and weights
 objective_mode = 'expanded_physiological_targets';
-primary_optimization_metrics = {'MAP', 'SV', 'SBP', 'DBP', 'dP_PDA', ...
-    'dP_CoA_peak', 'Qp_Qs', 'EF_lv', 'EDV_lv'};
+primary_optimization_metrics = {
+    'MAP', 'PP', 'SV', 'dP_PDA'
+};
+weights.MAP          = 1.0;
+weights.SV           = 1.0;
+weights.SBP          = 0.0;   % Report only; do not optimize separately
+weights.DBP          = 0.0;   % Report only; do not optimize separately
+weights.PP           = 1.0;   % Directly constrains pressure waveform amplitude
+weights.dP_PDA       = 1.0;
 
-weights.MAP          = 10.0;  % Primary systemic pressure target
-weights.SV           = 6.0;   % Primary stroke volume target
-weights.SBP          = 4.0;   % Constrains systolic peak and elastance
-weights.DBP          = 4.0;   % Constrains diastolic decay and compliance
-weights.PP           = 0.0;   % Avoid double-counting SBP and DBP
-weights.dP_PDA       = 3.0;   % Ductal pressure gradient (prevents runaway shunt)
-weights.dP_CoA_peak  = 0.0;   % P02 has no measured CoA gradient
-weights.dP_CoA_mean  = 0.0;   % Disabled
-weights.Q_CoA_frac   = 0.0;   % Disabled
-weights.Qp_Qs        = 0.0;   % Enable only when clinically measured
-weights.EF_lv        = 0.0;   % Enable only when clinically measured
-weights.EDV_lv       = 0.0;   % Enable only when clinically measured
-weights.parameter_prior = 0.1; % Weak regularization for identifiability
+weights.dP_CoA_peak  = 0.0;
+weights.dP_CoA_mean  = 0.0;
+weights.Q_CoA_frac   = 0.0;
+weights.Qp_Qs        = 0.0;
+weights.EF_lv        = 0.0;
+weights.EDV_lv       = 0.0;
+
+weights.parameter_prior = 0.05;
 
 %% A5. Fixed CoA geometry (used if stenosis_pct / coa_length_mm NOT in opt_param_names)
 default_stenosis_pct   =  0.1;   % [%]  — starting geometry
