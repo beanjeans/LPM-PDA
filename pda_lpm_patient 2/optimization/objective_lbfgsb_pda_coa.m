@@ -299,7 +299,7 @@ objective_breakdown.total = J;
 sim_outputs.P_ao_mean = m.P_ao_mean;
 sim_outputs.SV_lv     = m.SV_lv;
 
-% Additional simulated values (not optimization targets for Patient 1)
+% Additional simulated values (not optimization targets for Patient 2)
 sim_outputs.P_ao_sys             = m.P_ao_sys;
 sim_outputs.P_ao_dia             = m.P_ao_dia;
 sim_outputs.PP                   = m.P_ao_sys - m.P_ao_dia;
