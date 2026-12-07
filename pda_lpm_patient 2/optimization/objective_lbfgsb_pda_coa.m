@@ -216,7 +216,7 @@ end
 clin_dP_PDA = clinical.dP_pda_mmHg;
 Pao_wave = X_sol(:, params_coa.idx.P_ao);
 Ppa_wave = X_sol(:, params_coa.idx.P_pa);
-sim_dP_PDA = max(abs(Pao_wave - Ppa_wave));
+sim_dP_PDA = max(Pao_wave - Ppa_wave);
 if w.dP_PDA > 0 && isfinite(clin_dP_PDA) && clin_dP_PDA ~= 0 && isfinite(sim_dP_PDA)
     norm_dP_PDA = max(abs(clin_dP_PDA), 0.5);
     err_dP_PDA  = (sim_dP_PDA - clin_dP_PDA) / norm_dP_PDA;

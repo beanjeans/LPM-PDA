@@ -85,7 +85,7 @@ opt_bounds = [
     3.0,     20.0   % Emax_lv      [mmHg/mL]
     1.0,     15.0   % R_systemic   [mmHg·s/mL]
     0.5,     20.0   % R_shunt_pda  [mmHg·s/mL]
-    0.05,    1.0    % R_pa         [mmHg·s/mL]
+    0.05,    2.0    % R_pa         [mmHg·s/mL]
     0.05,    0.5    % C_sys        [mL/mmHg]
     0.0001,  0.002  % C_ao         [mL/mmHg]
 ];
