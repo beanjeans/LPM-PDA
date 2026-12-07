@@ -86,9 +86,14 @@ model.P_pa_mean   = mean(X_cyc(:, idx.P_pa));           % [mmHg]
 model.P_la_mean   = mean(X_cyc(:, idx.P_la));           % [mmHg]
 model.P_lv_sys    = max(X_cyc(:, idx.P_lv));            % [mmHg]
 model.P_lv_dia    = min(X_cyc(:, idx.P_lv));            % [mmHg]
-model.P_ao_sys    = max(X_cyc(:, idx.P_ao));            % [mmHg]
-model.P_ao_dia    = min(X_cyc(:, idx.P_ao));            % [mmHg]
-model.P_ao_mean   = mean(X_cyc(:, idx.P_ao));           % [mmHg]
+Pao_cyc           = X_cyc(:, idx.P_ao);
+model.P_ao_sys    = max(Pao_cyc);                       % SBP [mmHg]
+model.P_ao_dia    = min(Pao_cyc);                       % DBP [mmHg]
+% ode15s returns non-uniform time samples, so an arithmetic mean can bias
+% MAP toward portions of the cycle where the solver takes smaller steps.
+model.P_ao_mean   = trapz(t_cyc, Pao_cyc) / ...
+                    max(t_cyc(end) - t_cyc(1), eps);    % time-weighted MAP
+model.P_ao_pp     = model.P_ao_sys - model.P_ao_dia;    % pulse pressure [mmHg]
 
 %% -----------------------------------------------------------------------
 %  CoA-SPECIFIC OUTPUTS (only when CoA scenario active)

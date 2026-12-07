@@ -100,12 +100,16 @@ Q_coa       = X(idx.Q_coa);          % [mL/s] — CoA segment flow
 [Q_tv, Q_pv_valve, Q_mv, Q_av] = valve_model(P_ra, P_rv, P_pa, P_la, P_lv, P_ao, params);
 
 %% 3. Systemic flows
-% Upper body (proximal, drains to systemic veins from proximal aorta)
-Q_sys_upper = (P_ao - P_sys) / params.R_systemic;            % [mL/s]
-% Lower body (distal, drains from distal aorta post-CoA)
-Q_sys_lower = (P_ao_dist - P_sys) / params.R_systemic;       % [mL/s]
+% Lower-body flow from the distal aorta into the systemic compartment
+Q_sys_lower = (P_ao_dist - P_sys) / params.R_systemic;
+
+% Systemic venous return from the lumped systemic compartment to the RA.
+% Q_ao_sys is the proximal/upper-body arterial inflow to P_sys; it must not
+% be added directly to the RA equation or the systemic flow is counted twice.
+Q_sys_return = (P_sys - P_ra) / params.R_systemic;
+
 % Pulmonary venous return
-Q_pv_return = (P_pv - P_la) / params.R_pv_veins;             % [mL/s]
+Q_pv_return = (P_pv - P_la) / params.R_pv_veins;
 
 %% 4. CoA pressure drop — viscous + turbulent (Ref [2] Eq. 3–5)
 % DeltaP = R_viscous * Q + K_turb * Q * |Q|
@@ -114,8 +118,8 @@ DeltaP_coa_resistive = params.R_coa_viscous * Q_coa ...
 
 %% 5. ODEs
 
-% Right atrium
-dX(idx.P_ra)       = (Q_sys_upper + Q_sys_lower - Q_tv) / params.C_ra;      % [mmHg/s]
+% Right atrium: receives the single lumped systemic venous return
+dX(idx.P_ra)       = (Q_sys_return - Q_tv) / params.C_ra;                    % [mmHg/s]
 
 % Right ventricle (active elastance)
 dX(idx.P_rv)       = (P_rv / E_rv) * dE_rv + E_rv * (Q_tv - Q_pv_valve);   % [mmHg/s]
@@ -145,7 +149,7 @@ dX(idx.Q_ao_sys)   = (P_ao - P_sys) / params.L_ao ...
 
 % Systemic veins: receives both upper and lower body drainage
 dX(idx.P_sys)      = (Q_ao_sys + Q_sys_lower - ...
-                       (P_sys - P_ra) / params.R_systemic) / params.C_sys;  % [mmHg/s]
+                       Q_sys_return) / params.C_sys;                         % [mmHg/s]
 
 % PDA shunt flow momentum (Ao_dist → PA): PDA anatomically connects PA to descending aorta
 dX(idx.Q_shunt_pda)= (P_ao_dist - P_pa) / params.L_shunt_pda ...

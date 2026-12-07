@@ -203,7 +203,7 @@ end
 
 % --- Pulse Pressure (PP = SBP - DBP) ---
 clin_PP = clin_SBP - clin_DBP;
-sim_PP  = sim_SBP - sim_DBP;
+sim_PP  = m.P_ao_pp;
 if w.PP > 0 && isfinite(clin_PP) && clin_PP ~= 0 && isfinite(sim_PP)
     norm_PP = max(abs(clin_PP), 1.0);
     err_PP  = (sim_PP - clin_PP) / norm_PP;
@@ -305,7 +305,7 @@ sim_outputs.SV_lv     = m.SV_lv;
 % Additional simulated values (not optimization targets for Patient 2)
 sim_outputs.P_ao_sys             = m.P_ao_sys;
 sim_outputs.P_ao_dia             = m.P_ao_dia;
-sim_outputs.PP                   = m.P_ao_sys - m.P_ao_dia;
+sim_outputs.PP                   = m.P_ao_pp;
 sim_outputs.P_pa_mean            = m.P_pa_mean;
 sim_outputs.dP_PDA_peak          = sim_dP_PDA;
 sim_outputs.Qp_Qs                = sim_Qp_Qs;

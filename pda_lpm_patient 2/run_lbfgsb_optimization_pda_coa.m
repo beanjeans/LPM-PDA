@@ -93,13 +93,13 @@ opt_bounds = [
 %% A4. Objective mode and weights
 objective_mode = 'expanded_physiological_targets';
 primary_optimization_metrics = {
-    'MAP', 'PP', 'SV', 'dP_PDA'
+    'MAP', 'SBP', 'DBP', 'SV', 'dP_PDA'
 };
 weights.MAP          = 1.0;
 weights.SV           = 1.0;
-weights.SBP          = 0.0;   % Report only; do not optimize separately
-weights.DBP          = 0.0;   % Report only; do not optimize separately
-weights.PP           = 1.0;   % Directly constrains pressure waveform amplitude
+weights.SBP          = 1.0;   % Constrain the systolic peak directly
+weights.DBP          = 1.0;   % Constrain the diastolic trough directly
+weights.PP           = 0.0;   % Derived check only: PP = SBP - DBP
 weights.dP_PDA       = 1.0;
 
 weights.dP_CoA_peak  = 0.0;
@@ -495,6 +495,9 @@ dbp_pre  = def_nan(baseline_outputs, 'P_ao_dia');
 dbp_post = def_nan(opt_outputs,      'P_ao_dia');
 pda_pre  = def_nan(baseline_outputs, 'dP_PDA_peak');
 pda_post = def_nan(opt_outputs,      'dP_PDA_peak');
+pp_pre   = def_nan(baseline_outputs, 'PP');
+pp_post  = def_nan(opt_outputs,      'PP');
+clinical_pp = clinical.P_ao_sys_mmHg - clinical.P_ao_dia_mmHg;
 
 map_err_pre  = 100 * (map_pre  - clinical.P_ao_mean_mmHg) / max(abs(clinical.P_ao_mean_mmHg), 1.0);
 map_err_post = 100 * (map_post - clinical.P_ao_mean_mmHg) / max(abs(clinical.P_ao_mean_mmHg), 1.0);
@@ -503,6 +506,7 @@ sv_err_post  = 100 * (sv_post  - clinical.SV_mL)          / max(abs(clinical.SV_
 sbp_err_post = 100 * (sbp_post - clinical.P_ao_sys_mmHg)  / max(abs(clinical.P_ao_sys_mmHg), 1.0);
 dbp_err_post = 100 * (dbp_post - clinical.P_ao_dia_mmHg)  / max(abs(clinical.P_ao_dia_mmHg), 1.0);
 pda_err_post = 100 * (pda_post - clinical.dP_pda_mmHg)    / max(abs(clinical.dP_pda_mmHg), 0.5);
+pp_err_post  = 100 * (pp_post  - clinical_pp)              / max(abs(clinical_pp), 1.0);
 
 fprintf('  %-10s  %12s  %12s  %12s  %14s\n', ...
     'Target', 'Clinical', 'Pre-Opt', 'Post-Opt', 'Error Post-Opt');
@@ -515,6 +519,8 @@ fprintf('  %-10s  %12.2f  %12.2f  %12.2f  %13.2f%%\n', ...
     'SBP', clinical.P_ao_sys_mmHg, sbp_pre, sbp_post, sbp_err_post);
 fprintf('  %-10s  %12.2f  %12.2f  %12.2f  %13.2f%%\n', ...
     'DBP', clinical.P_ao_dia_mmHg, dbp_pre, dbp_post, dbp_err_post);
+fprintf('  %-10s  %12.2f  %12.2f  %12.2f  %13.2f%%\n', ...
+    'PP', clinical_pp, pp_pre, pp_post, pp_err_post);
 fprintf('  %-10s  %12.2f  %12.2f  %12.2f  %13.2f%%\n', ...
     'dP PDA', clinical.dP_pda_mmHg, pda_pre, pda_post, pda_err_post);
 fprintf('  %s\n', repmat('-', 1, 66));

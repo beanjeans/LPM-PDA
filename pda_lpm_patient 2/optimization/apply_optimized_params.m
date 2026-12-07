@@ -73,6 +73,7 @@ params_opt.Emax_rv     = max(0.01, params_opt.Emax_rv);
 params_opt.Emin_rv     = max(1e-4, params_opt.Emin_rv);
 params_opt.C_ao        = max(1e-4, params_opt.C_ao);
 params_opt.R_pa        = max(0.001, params_opt.R_pa);
+params_opt.R_pv_veins  = max(0.001, params_opt.R_pv_veins);
 params_opt.R_shunt_pda = max(0.01, params_opt.R_shunt_pda);
 stenosis_opt           = max(0.1, min(99.9, stenosis_opt));
 coa_length_opt         = max(0.1, coa_length_opt);
