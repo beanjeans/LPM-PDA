@@ -15,7 +15,7 @@
 %   ('interior-point' uses a limited-memory BFGS Hessian internally.)
 %
 % PARAMETERS OPTIMIZED (from Sobol GSA influential set + PDA-CoA physiology):
-%   Emax_lv, stenosis_pct, R_systemic, R_pa, R_shunt_pda, C_ao
+%   Emax_lv, R_systemic, R_pa, R_shunt_pda, C_ao
 %   C_sys is fixed from the patient-specific SV/MAP estimate.
 %   To change, edit Section A2 opt_param_names and A3 opt_bounds.
 %
@@ -23,7 +23,7 @@
 %   - Patient 3 has PDA and a valid measured CoA pressure gradient.
 %   - dPCoA = 4.9 mmHg is used as a direct clinical optimization target.
 %   - Targets include MAP, SBP, DBP, SV, PDA gradient, and CoA gradient.
-%   - Stenosis starts from the measured CoA/isthmus diameter area ratio.
+%   - Stenosis is fixed from the measured CoA/isthmus diameter area ratio.
 %   - The PDA is connected to the distal aorta to represent CoA masking.
 % WORKFLOW:
 %   1. Load patient clinical data (non-interactive, batch mode)
@@ -75,12 +75,11 @@ csv_path    = fullfile('config', 'patient_data.csv');
 patient_idx = 3;    % Patient row index in patient_data.csv (1-based)
 
 %% A2. Parameters to optimize (must match struct field names exactly)
-%  6-parameter set for Patient 3: systemic/pulmonary/PDA haemodynamics,
-%  aortic compliance, and uncertain CoA anatomy.
+%  5-parameter haemodynamic calibration. CoA anatomy is measured, so it is
+%  fixed rather than re-estimated from the same patient's pressure data.
 %  Do NOT apply this extended setup to Patient 1.
 opt_param_names = {
     'Emax_lv'         % LV peak elastance                   [mmHg/mL]
-    'stenosis_pct'    % CoA stenosis severity               [%]
     'R_systemic'      % Systemic vascular resistance        [mmHg·s/mL]
     'R_pa'            % Pulmonary arterial resistance       [mmHg·s/mL]
     'R_shunt_pda'     % PDA shunt resistance                [mmHg·s/mL]
@@ -93,7 +92,6 @@ opt_param_names = {
 opt_bounds = [
 %   Lower    Upper
     5.0,     40.0    % Emax_lv      [mmHg/mL]   — allometric range
-    80.0,    99.5    % stenosis_pct [% area reduction; anatomy-constrained]
     1.0,     20.0    % R_systemic   [mmHg·s/mL] — physiological SVR range
     0.05,    12.0    % R_pa         [mmHg·s/mL] — pulmonary arterial resistance
     1.0,     15.0    % R_shunt_pda  [mmHg·s/mL] — PDA shunt resistance
@@ -102,21 +100,22 @@ opt_bounds = [
 % C_sys is fixed from the clinical SV/MAP estimate.
 
 %% A4. Objective weights — Patient 3 measured haemodynamics
-weights.MAP            = 1.0;
-weights.SV             = 1.0;
-weights.dP_CoA_peak    = 2.0;   % P03-specific measured CoA target
-weights.SBP            = 1.0;
-weights.DBP            = 1.0;
+weights.MAP            = 10.0;  % Primary calibration target
+weights.SV             = 20.0;  % Primary calibration target
+weights.dP_CoA_peak    = 0.0;   % Validation output; do not distort calibration
+weights.SBP            = 2.0;
+weights.DBP            = 2.0;
 weights.PP             = 0.0;   % Derived check only; avoid double-counting SBP/DBP
 weights.dP_PDA         = 1.0;   % Measured PDA Doppler gradient
 weights.dP_CoA_mean    = 0.0;   % Not used — no measured mean-sys CoA gradient
 weights.Q_CoA_frac     = 0.0;   % Not used — not a direct target for P03
 weights.dP_CoA         = 0.0;   % Legacy field — inactive (use dP_CoA_peak instead)
 weights.parameter_prior = 0.05;
+weights.primary_barrier  = 100.0; % Strong penalty beyond 10% MAP/SV error
 
 %% A4b. Objective mode and primary metrics
-objective_mode = 'PDA_CoA_P03_measured_CoA_6param';
-primary_optimization_metrics = {'MAP','SBP','DBP','SV','dP_PDA','dP_CoA_peak'};
+objective_mode = 'PDA_CoA_P03_two_stage_fixed_anatomy';
+primary_optimization_metrics = {'MAP','SBP','DBP','SV','dP_PDA'};
 
 %% A5. Fixed CoA geometry (used if stenosis_pct / coa_length_mm NOT in opt_param_names)
 default_stenosis_pct   = 50.0;   % [%]  — starting geometry
@@ -142,7 +141,7 @@ fmincon_opts = optimoptions('fmincon', ...
     'StepTolerance',          1e-8, ...   % Paksa mesin terus melangkah (sebelumnya 1e-6)
     'FiniteDifferenceType',   'central', ...
     'HessianApproximation',   'lbfgs', ...
-    'TypicalX',               ones(1,6), ...
+    'TypicalX',               ones(1,5), ...
     'FiniteDifferenceStepSize', 1e-4, ... % Perkecil ukuran langkah tebakan
     'OutputFcn',              @optimization_output_callback);
 
@@ -221,7 +220,7 @@ if ~isfinite(coa_ref_diam_mm) || coa_ref_diam_mm <= clinical.D_coa_mm
     coa_ref_diam_mm = clinical.D_dta_mm;
 end
 clinical.stenosis_area_pct = 100 * (1 - (clinical.D_coa_mm / coa_ref_diam_mm)^2);
-default_stenosis_pct = max(opt_bounds(2,1), min(opt_bounds(2,2), clinical.stenosis_area_pct));
+default_stenosis_pct = max(0.1, min(99.5, clinical.stenosis_area_pct));
 fprintf('  Anatomy-derived CoA area reduction: %.2f%% (DCoA %.2f mm / reference %.2f mm)\n\n', ...
     default_stenosis_pct, clinical.D_coa_mm, coa_ref_diam_mm);
 
@@ -486,14 +485,14 @@ fprintf('   OPTIMIZATION RESULTS: PATIENT 3 PDA-CoA\n');
 fprintf('   Patient: %s\n', clinical.patient_id);
 fprintf('=========================================================================\n');
 fprintf('   Objective mode:    %s\n', objective_mode);
-fprintf('   Active parameters: Emax_lv, stenosis_pct, R_systemic, R_pa, R_shunt_pda, C_ao\n');
-fprintf('   Clinical targets:  MAP, SBP, DBP, SV, dP_PDA_peak, dP_CoA_peak\n');
-fprintf('   CoA penalty mode:  direct measured-gradient fitting\n');
+fprintf('   Active parameters: Emax_lv, R_systemic, R_pa, R_shunt_pda, C_ao\n');
+fprintf('   Clinical targets:  MAP, SBP, DBP, SV, dP_PDA_peak\n');
+fprintf('   CoA anatomy:       fixed from measured diameters\n');
 fprintf('   Clinical dP_CoA target: %.1f mmHg\n', clinical.dP_coa_mmHg);
 fprintf('=========================================================================\n\n');
 
-fprintf('   The measured CoA gradient is fitted directly. PP and Q_CoA/Q_total\n');
-fprintf('   are retained as derived validation outputs.\n\n');
+fprintf('   The measured CoA gradient, PP and Q_CoA/Q_total are independent\n');
+fprintf('   validation outputs and do not override the primary calibration.\n\n');
 
 % Helper for safe display
 def_nan = @(s, f) get_val_safe(s, f);

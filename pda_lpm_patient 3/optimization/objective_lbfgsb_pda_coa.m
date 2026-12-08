@@ -195,6 +195,20 @@ if isfield(w, 'SV') && w.SV > 0 && ...
     objective_breakdown.SV.weighted_contribution = contrib_SV;
 end
 
+% Primary clinical acceptability barrier. A solution with a low aggregate
+% objective but >10% MAP or SV error is not an acceptable calibration.
+if isfield(w, 'primary_barrier') && w.primary_barrier > 0
+    barrier = 0;
+    if exist('err_MAP', 'var') && abs(err_MAP) > 0.10
+        barrier = barrier + w.primary_barrier * (abs(err_MAP)-0.10)^2;
+    end
+    if exist('err_SV', 'var') && abs(err_SV) > 0.10
+        barrier = barrier + w.primary_barrier * (abs(err_SV)-0.10)^2;
+    end
+    J = J + barrier;
+    objective_breakdown.primary_barrier.weighted_contribution = barrier;
+end
+
 % --- CoA Pressure Gradient — measured peak target ---
 % P03 has a measured Doppler CoA gradient (4.9 mmHg). Fit that value
 % directly; a broad mild-zone penalty would make stenosis non-identifiable.
