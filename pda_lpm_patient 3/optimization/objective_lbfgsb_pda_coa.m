@@ -78,7 +78,8 @@ for k = 1:length(opt_config.param_names)
         case 'C_ao'
             params.C_ao = val;
         case 'R_pa'
-            params.R_pa = val;
+            params.R_pa       = val;
+            params.R_pv_veins = val;
         otherwise
             % Unknown parameter name — silently ignore (safety)
     end
@@ -161,7 +162,8 @@ m = indices.model;   % Shorthand to simulated model outputs
 % -----------------------------------------------------------------------
 % J = Σ  w_i × ( (sim_i − clin_i) / max(|clin_i|, ref_min) )²
 %
-% For Patient 3, the active terms are MAP, SV, and dP_CoA_peak only.
+% For Patient 3, the active terms include the systemic pressure waveform,
+% SV, PDA gradient and the measured CoA peak gradient.
 % All other weights are set to 0 in the optimization configuration.
 % Each term is guarded: weight > 0, clinical target finite and positive,
 % simulated value finite.
@@ -193,13 +195,9 @@ if isfield(w, 'SV') && w.SV > 0 && ...
     objective_breakdown.SV.weighted_contribution = contrib_SV;
 end
 
-% --- CoA Pressure Gradient — Peak: asymmetric mild-zone penalty ---
-% For Patient 3, clinical.dP_coa_mmHg = 4.9 mmHg indicates mild/trivial CoA.
-% When coa_penalty_mode = 'mild_zone' and target < 10 mmHg:
-%   - Zero penalty if sim dP_CoA_peak <= coa_mild_upper_mmHg (10 mmHg)
-%   - Standard penalty on the excess above 10 mmHg
-%   - Barrier penalty if sim dP_CoA_peak > coa_hard_upper_mmHg (20 mmHg)
-% This prevents 4.9 mmHg from over-constraining MAP/SV optimization.
+% --- CoA Pressure Gradient — measured peak target ---
+% P03 has a measured Doppler CoA gradient (4.9 mmHg). Fit that value
+% directly; a broad mild-zone penalty would make stenosis non-identifiable.
 if isfield(w, 'dP_CoA_peak') && w.dP_CoA_peak > 0 && ...
    isfield(clinical, 'dP_coa_mmHg') && isfinite(clinical.dP_coa_mmHg) && ...
    clinical.dP_coa_mmHg > 0 && ...
@@ -207,44 +205,8 @@ if isfield(w, 'dP_CoA_peak') && w.dP_CoA_peak > 0 && ...
 
     sim_dP    = m.DeltaP_coa_peak;
     target_dP = clinical.dP_coa_mmHg;
-
-    % Resolve penalty mode and thresholds from opt_config (with safe defaults)
-    coa_mode   = 'standard';
-    mild_upper = 10.0;
-    if isfield(opt_config, 'coa_penalty_mode'),    coa_mode   = opt_config.coa_penalty_mode;    end
-    if isfield(opt_config, 'coa_mild_upper_mmHg'), mild_upper = opt_config.coa_mild_upper_mmHg; end
-
-    if strcmpi(coa_mode, 'mild_zone') && target_dP < 10.0
-        % Mild/trivial clinical CoA — use asymmetric penalty
-        if sim_dP <= mild_upper
-            err_dP_CoA     = 0.0;
-            contrib_dP_CoA = 0.0;
-            penalty_reason = 'No penalty: simulated CoA gradient within mild zone';
-        else
-            err_dP_CoA     = (sim_dP - mild_upper) / max(mild_upper, 1.0);
-            contrib_dP_CoA = w.dP_CoA_peak * err_dP_CoA^2;
-            penalty_reason = 'Penalty applied: simulated CoA gradient exceeds mild-zone limit';
-        end
-
-        % Stronger barrier when approaching moderate threshold (20 mmHg)
-        contrib_barrier = 0.0;
-        if isfield(opt_config, 'coa_hard_upper_mmHg') && ...
-                sim_dP > opt_config.coa_hard_upper_mmHg
-            hard_upper      = opt_config.coa_hard_upper_mmHg;
-            err_barrier     = (sim_dP - hard_upper) / max(hard_upper, 1.0);
-            barrier_w       = 10.0;
-            if isfield(w, 'dP_CoA_barrier'), barrier_w = w.dP_CoA_barrier; end
-            contrib_barrier = barrier_w * err_barrier^2;
-            contrib_dP_CoA  = contrib_dP_CoA + contrib_barrier;
-            penalty_reason  = 'Strong penalty applied: simulated CoA gradient exceeds hard upper limit';
-        end
-    else
-        % Non-mild clinical CoA — standard normalized squared error
-        err_dP_CoA     = (sim_dP - target_dP) / max(abs(target_dP), 1.0);
-        contrib_dP_CoA = w.dP_CoA_peak * err_dP_CoA^2;
-        contrib_barrier = 0.0;
-        penalty_reason  = 'Standard normalized CoA gradient error';
-    end
+    err_dP_CoA     = (sim_dP - target_dP) / max(abs(target_dP), 1.0);
+    contrib_dP_CoA = w.dP_CoA_peak * err_dP_CoA^2;
 
     J = J + contrib_dP_CoA;
 
@@ -252,33 +214,35 @@ if isfield(w, 'dP_CoA_peak') && w.dP_CoA_peak > 0 && ...
     objective_breakdown.dP_CoA_peak.target                 = target_dP;
     objective_breakdown.dP_CoA_peak.error_used_in_objective = err_dP_CoA;
     objective_breakdown.dP_CoA_peak.weighted_contribution  = contrib_dP_CoA;
-    objective_breakdown.dP_CoA_peak.barrier_contribution   = contrib_barrier;
-    objective_breakdown.dP_CoA_peak.penalty_mode           = coa_mode;
-    objective_breakdown.dP_CoA_peak.reason                 = penalty_reason;
+    objective_breakdown.dP_CoA_peak.penalty_mode           = 'measured_target';
 end
 
-% --- SBP (zero-weight for Patient 3; inactive) ---
+% --- Systolic blood pressure ---
 if isfield(w, 'SBP') && w.SBP > 0 && ...
    isfield(clinical, 'P_ao_sys_mmHg') && isfinite(clinical.P_ao_sys_mmHg) && ...
    clinical.P_ao_sys_mmHg > 0 && isfinite(m.P_ao_sys)
     ref = max(abs(clinical.P_ao_sys_mmHg), 1.0);
     err_SBP = (m.P_ao_sys - clinical.P_ao_sys_mmHg) / ref;
-    J = J + w.SBP * err_SBP^2;
+    contribution = w.SBP * err_SBP^2;
+    J = J + contribution;
+    objective_breakdown.SBP.weighted_contribution = contribution;
 end
 
-% --- DBP (zero-weight for Patient 3; inactive) ---
+% --- Diastolic blood pressure ---
 if isfield(w, 'DBP') && w.DBP > 0 && ...
    isfield(clinical, 'P_ao_dia_mmHg') && isfinite(clinical.P_ao_dia_mmHg) && ...
    clinical.P_ao_dia_mmHg > 0 && isfinite(m.P_ao_dia)
     ref = max(abs(clinical.P_ao_dia_mmHg), 1.0);
     err_DBP = (m.P_ao_dia - clinical.P_ao_dia_mmHg) / ref;
-    J = J + w.DBP * err_DBP^2;
+    contribution = w.DBP * err_DBP^2;
+    J = J + contribution;
+    objective_breakdown.DBP.weighted_contribution = contribution;
 end
 
-% --- Pulse Pressure (zero-weight for Patient 3; inactive) ---
+% --- Pulse pressure (derived; normally zero-weight to avoid duplication) ---
 if isfield(w, 'PP') && w.PP > 0
     clin_PP = clinical.P_ao_sys_mmHg - clinical.P_ao_dia_mmHg;
-    sim_PP  = m.P_ao_sys - m.P_ao_dia;
+    sim_PP  = m.P_ao_pp;
     if clin_PP > 0 && isfinite(sim_PP)
         ref = max(abs(clin_PP), 1.0);
         err_PP = (sim_PP - clin_PP) / ref;
@@ -286,15 +250,19 @@ if isfield(w, 'PP') && w.PP > 0
     end
 end
 
-% --- PDA pressure gradient (zero-weight for Patient 3; inactive) ---
+% --- PDA peak pressure gradient (distal aorta to PA) ---
 if isfield(w, 'dP_PDA') && w.dP_PDA > 0 && ...
    isfield(clinical, 'dP_pda_mmHg') && isfinite(clinical.dP_pda_mmHg) && ...
    clinical.dP_pda_mmHg > 0
-    sim_dP_pda = m.P_ao_mean - m.P_pa_mean;
+    Pao_dist_wave = X_sol(:, params_coa.idx.P_ao_dist);
+    Ppa_wave      = X_sol(:, params_coa.idx.P_pa);
+    sim_dP_pda = max(Pao_dist_wave - Ppa_wave);
     if isfinite(sim_dP_pda)
         ref = max(abs(clinical.dP_pda_mmHg), 1.0);
         err_dP_PDA = (sim_dP_pda - clinical.dP_pda_mmHg) / ref;
-        J = J + w.dP_PDA * err_dP_PDA^2;
+        contribution = w.dP_PDA * err_dP_PDA^2;
+        J = J + contribution;
+        objective_breakdown.dP_PDA.weighted_contribution = contribution;
     end
 end
 
@@ -307,6 +275,16 @@ if isfield(w, 'dP_CoA') && w.dP_CoA > 0 && ...
     J = J + w.dP_CoA * err_dP_CoA_leg^2;
 end
 
+% --- Weak parameter prior for practical identifiability ---
+if isfield(w, 'parameter_prior') && w.parameter_prior > 0 && ...
+        isfield(opt_config, 'x_reference') && isfield(opt_config, 'lb') && isfield(opt_config, 'ub')
+    scale = max(opt_config.ub(:) - opt_config.lb(:), eps);
+    prior_error = (x_opt(:) - opt_config.x_reference(:)) ./ scale;
+    contribution = w.parameter_prior * mean(prior_error.^2);
+    J = J + contribution;
+    objective_breakdown.parameter_prior.weighted_contribution = contribution;
+end
+
 objective_breakdown.total = J;
 
 %% 7. Pack simulated outputs for caller inspection
@@ -314,13 +292,16 @@ objective_breakdown.total = J;
 sim_outputs.P_ao_mean        = m.P_ao_mean;
 sim_outputs.P_ao_sys         = m.P_ao_sys;
 sim_outputs.P_ao_dia         = m.P_ao_dia;
-sim_outputs.PP               = m.P_ao_sys - m.P_ao_dia;
+sim_outputs.PP               = m.P_ao_pp;
 sim_outputs.P_pa_mean        = m.P_pa_mean;
 sim_outputs.SV_lv            = m.SV_lv;
 sim_outputs.CO_Lmin          = m.CO_Lmin;
 sim_outputs.EF_lv            = m.EF_lv;
 sim_outputs.DeltaP_coa_peak       = m.DeltaP_coa_peak;
 sim_outputs.DeltaP_coa_mean_sys   = m.DeltaP_coa_mean_sys;
+sim_outputs.P_ao_proximal_mean    = m.P_ao_proximal_mean;
+sim_outputs.P_ao_distal_mean      = m.P_ao_distal_mean;
+sim_outputs.dP_PDA_peak           = max(X_sol(:, params_coa.idx.P_ao_dist) - X_sol(:, params_coa.idx.P_pa));
 sim_outputs.Q_coa_fraction        = m.Q_coa_fraction;
 sim_outputs.predicted_CoA_severity= m.predicted_CoA_severity;
 sim_outputs.pda_modifier_note     = m.pda_modifier_note;

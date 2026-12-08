@@ -86,9 +86,12 @@ model.P_pa_mean   = mean(X_cyc(:, idx.P_pa));           % [mmHg]
 model.P_la_mean   = mean(X_cyc(:, idx.P_la));           % [mmHg]
 model.P_lv_sys    = max(X_cyc(:, idx.P_lv));            % [mmHg]
 model.P_lv_dia    = min(X_cyc(:, idx.P_lv));            % [mmHg]
-model.P_ao_sys    = max(X_cyc(:, idx.P_ao));            % [mmHg]
-model.P_ao_dia    = min(X_cyc(:, idx.P_ao));            % [mmHg]
-model.P_ao_mean   = mean(X_cyc(:, idx.P_ao));           % [mmHg]
+Pao_cyc           = X_cyc(:, idx.P_ao);
+model.P_ao_sys    = max(Pao_cyc);                       % SBP [mmHg]
+model.P_ao_dia    = min(Pao_cyc);                       % DBP [mmHg]
+model.P_ao_mean   = trapz(t_cyc, Pao_cyc) / ...
+                    max(t_cyc(end)-t_cyc(1), eps);      % time-weighted MAP
+model.P_ao_pp     = model.P_ao_sys - model.P_ao_dia;    % PP [mmHg]
 
 %% -----------------------------------------------------------------------
 %  CoA-SPECIFIC OUTPUTS (only when CoA scenario active)
@@ -102,11 +105,12 @@ if params.scenario_coa && isfield(idx, 'P_ao_dist')
     % --- Proximal / distal aortic pressures ----------------------------
     model.P_ao_proximal_sys  = max(X_cyc(:, idx.P_ao));           % [mmHg]
     model.P_ao_proximal_dia  = min(X_cyc(:, idx.P_ao));           % [mmHg]
-    model.P_ao_proximal_mean = mean(X_cyc(:, idx.P_ao));          % [mmHg]
+    model.P_ao_proximal_mean = model.P_ao_mean;                   % [mmHg]
 
     model.P_ao_distal_sys    = max(X_cyc(:, idx.P_ao_dist));      % [mmHg]
     model.P_ao_distal_dia    = min(X_cyc(:, idx.P_ao_dist));      % [mmHg]
-    model.P_ao_distal_mean   = mean(X_cyc(:, idx.P_ao_dist));     % [mmHg]
+    model.P_ao_distal_mean   = trapz(t_cyc, X_cyc(:, idx.P_ao_dist)) / ...
+                               max(t_cyc(end)-t_cyc(1), eps);     % [mmHg]
 
     % Aliases kept for backward compatibility with plot_results
     model.P_ao_dist_sys  = model.P_ao_distal_sys;
@@ -117,13 +121,20 @@ if params.scenario_coa && isfield(idx, 'P_ao_dist')
     DeltaP_coa_trace = X_cyc(:, idx.P_ao) - X_cyc(:, idx.P_ao_dist);  % [mmHg]
 
     model.DeltaP_coa_peak  = max(DeltaP_coa_trace);    % peak gradient [mmHg]
-    model.DeltaP_coa_mean  = mean(DeltaP_coa_trace);   % full-cycle mean [mmHg]
+    model.DeltaP_coa_mean  = trapz(t_cyc, DeltaP_coa_trace) / ...
+                             max(t_cyc(end)-t_cyc(1), eps);       % [mmHg]
 
     % --- Mean SYSTOLIC gradient
     %   Approximate systole as frames where P_lv > P_ao (ejection phase)
     sys_mask = X_cyc(:, idx.P_lv) > X_cyc(:, idx.P_ao);
     if any(sys_mask)
-        model.DeltaP_coa_mean_sys = mean(DeltaP_coa_trace(sys_mask));  % [mmHg]
+        t_sys = t_cyc(sys_mask);
+        dp_sys = DeltaP_coa_trace(sys_mask);
+        if numel(t_sys) >= 2 && t_sys(end) > t_sys(1)
+            model.DeltaP_coa_mean_sys = trapz(t_sys, dp_sys) / (t_sys(end)-t_sys(1));
+        else
+            model.DeltaP_coa_mean_sys = mean(dp_sys);
+        end
     else
         % Fallback: peak-gradient phase (upper quartile of gradient trace)
         thr_q3 = quantile(DeltaP_coa_trace, 0.75);
