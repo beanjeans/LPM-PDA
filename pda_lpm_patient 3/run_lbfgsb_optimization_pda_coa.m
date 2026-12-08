@@ -84,6 +84,7 @@ opt_param_names = {
     'R_pa'            % Pulmonary arterial resistance       [mmHg·s/mL]
     'R_shunt_pda'     % PDA shunt resistance                [mmHg·s/mL]
     'C_ao'            % Proximal aortic compliance          [mL/mmHg]
+    'stenosis_pct'    % Effective CoA area reduction        [%]
 };
 
 %% A3. Parameter bounds  [lower, upper]
@@ -96,10 +97,12 @@ opt_bounds = [
     0.05,    12.0    % R_pa         [mmHg·s/mL] — pulmonary arterial resistance
     1.0,     15.0    % R_shunt_pda  [mmHg·s/mL] — PDA shunt resistance
     0.0001,  0.003   % C_ao         [mL/mmHg]
+    50.0,    99.0    % stenosis_pct [%]
 ];
 % C_sys is fixed from the clinical SV/MAP estimate.
 
 %% A4. Objective weights — Patient 3 measured haemodynamics
+weights.dP_CoA_peak    = 5.0;   % measured Doppler gradient (paper uses 2; raise if still underfit)
 weights.MAP            = 10.0;  % Primary calibration target
 weights.SV             = 20.0;  % Primary calibration target
 weights.dP_CoA_peak    = 0.0;   % Validation output; do not distort calibration
@@ -141,7 +144,7 @@ fmincon_opts = optimoptions('fmincon', ...
     'StepTolerance',          1e-8, ...   % Paksa mesin terus melangkah (sebelumnya 1e-6)
     'FiniteDifferenceType',   'central', ...
     'HessianApproximation',   'lbfgs', ...
-    'TypicalX',               ones(1,5), ...
+    'TypicalX', ones(1, numel(opt_param_names)), ...
     'FiniteDifferenceStepSize', 1e-4, ... % Perkecil ukuran langkah tebakan
     'OutputFcn',              @optimization_output_callback);
 
