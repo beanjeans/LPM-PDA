@@ -97,7 +97,7 @@ opt_bounds = [
     0.05,    12.0    % R_pa         [mmHg·s/mL] — pulmonary arterial resistance
     1.0,     15.0    % R_shunt_pda  [mmHg·s/mL] — PDA shunt resistance
     0.0001,  0.003   % C_ao         [mL/mmHg]
-    50.0,    99.0    % stenosis_pct [%]
+    5.0,    99.0    % stenosis_pct [%]
 ];
 % C_sys is fixed from the clinical SV/MAP estimate.
 
@@ -105,7 +105,6 @@ opt_bounds = [
 weights.dP_CoA_peak    = 5.0;   % measured Doppler gradient (paper uses 2; raise if still underfit)
 weights.MAP            = 10.0;  % Primary calibration target
 weights.SV             = 20.0;  % Primary calibration target
-weights.dP_CoA_peak    = 0.0;   % Validation output; do not distort calibration
 weights.SBP            = 2.0;
 weights.DBP            = 2.0;
 weights.PP             = 0.0;   % Derived check only; avoid double-counting SBP/DBP
@@ -117,11 +116,11 @@ weights.parameter_prior = 0.05;
 weights.primary_barrier  = 100.0; % Strong penalty beyond 10% MAP/SV error
 
 %% A4b. Objective mode and primary metrics
-objective_mode = 'PDA_CoA_P03_two_stage_fixed_anatomy';
+objective_mode = 'PDA_CoA_P03_free_stenosis';
 primary_optimization_metrics = {'MAP','SBP','DBP','SV','dP_PDA'};
 
 %% A5. Fixed CoA geometry (used if stenosis_pct / coa_length_mm NOT in opt_param_names)
-default_stenosis_pct   = 50.0;   % [%]  — starting geometry
+default_stenosis_pct   = 50.0;   % [%]  — later overwritten geometry
 default_coa_length_mm  =  5.0;   % [mm] — mid-range scenario
 
 %% A6. Solver settings
@@ -138,14 +137,14 @@ penalty  = 1e6;   % Objective value returned on ODE/build failure
 fmincon_opts = optimoptions('fmincon', ...
     'Algorithm',              'interior-point', ...
     'Display',                'iter', ...
-    'MaxIterations',          500, ...
+    'MaxIterations',          200, ...
     'MaxFunctionEvaluations', 5000, ...
     'OptimalityTolerance',    1e-7, ...   % Buat lebih ketat (sebelumnya 1e-6)
     'StepTolerance',          1e-8, ...   % Paksa mesin terus melangkah (sebelumnya 1e-6)
     'FiniteDifferenceType',   'central', ...
     'HessianApproximation',   'lbfgs', ...
     'TypicalX', ones(1, numel(opt_param_names)), ...
-    'FiniteDifferenceStepSize', 1e-4, ... % Perkecil ukuran langkah tebakan
+    'FiniteDifferenceStepSize', 1e-3, ...
     'OutputFcn',              @optimization_output_callback);
 
 %% A8. Output directory
@@ -484,60 +483,101 @@ fprintf('\n');
 %  STEP 9 — FINAL OPTIMIZATION REPORT
 % =========================================================================
 fprintf('=========================================================================\n');
-fprintf('   OPTIMIZATION RESULTS: PATIENT 3 PDA-CoA\n');
-fprintf('   Patient: %s\n', clinical.patient_id);
+fprintf('   OPTIMIZATION RESULTS: %s PDA-CoA\n', clinical.patient_id);
 fprintf('=========================================================================\n');
+
+% ---- Describe the run from the actual configuration -------------------
+% Targets carried by the objective = those with weight > 0
+tgt_map = { 'MAP',         'MAP';
+            'SBP',         'SBP';
+            'DBP',         'DBP';
+            'SV',          'SV';
+            'dP_PDA',      'dP_PDA_peak';
+            'dP_CoA_peak', 'dP_CoA_peak';
+            'PP',          'PP (derived)' };
+active_targets = {};
+for i = 1:size(tgt_map, 1)
+    f = tgt_map{i, 1};
+    if isfield(weights, f) && weights.(f) > 0
+        active_targets{end+1} = tgt_map{i, 2}; %#ok<SAGROW>
+    end
+end
+
+if ismember('stenosis_pct', opt_param_names)
+    sten_mode = 'calibrated to measured gradient';
+else
+    sten_mode = 'fixed from measured diameters';
+end
+if ismember('coa_length_mm', opt_param_names)
+    len_mode = 'calibrated';
+else
+    len_mode = 'fixed, not optimized';
+end
+
 fprintf('   Objective mode:    %s\n', objective_mode);
-fprintf('   Active parameters: Emax_lv, R_systemic, R_pa, R_shunt_pda, C_ao\n');
-fprintf('   Clinical targets:  MAP, SBP, DBP, SV, dP_PDA_peak\n');
-fprintf('   CoA anatomy:       fixed from measured diameters\n');
-fprintf('   Clinical dP_CoA target: %.1f mmHg\n', clinical.dP_coa_mmHg);
+fprintf('   Active parameters: %s\n', strjoin(opt_param_names(:)', ', '));
+fprintf('   Clinical targets:  %s\n', strjoin(active_targets, ', '));
+fprintf('   CoA stenosis:      %s\n', sten_mode);
+fprintf('   CoA length:        %s\n', len_mode);
+fprintf('   Clinical dP_CoA:   %.1f mmHg\n', clinical.dP_coa_mmHg);
 fprintf('=========================================================================\n\n');
 
-fprintf('   The measured CoA gradient, PP and Q_CoA/Q_total are independent\n');
-fprintf('   validation outputs and do not override the primary calibration.\n\n');
+% Warn if any parameter finished on a bound
+at_bound = (z_opt(:) < 1e-3) | (z_opt(:) > 1 - 1e-3);
+if any(at_bound)
+    fprintf('   WARNING: parameter(s) at a bound: %s\n', ...
+        strjoin(opt_param_names(at_bound)', ', '));
+    fprintf('            The fit may be limited by the bounds in Section A3.\n\n');
+end
 
-% Helper for safe display
+% ---- Comparison table -------------------------------------------------
 def_nan = @(s, f) get_val_safe(s, f);
-
 pct_err = @(sim, clin) 100 * (sim - clin) / max(abs(clin), eps);
 
-target_names = {'MAP','SBP','DBP','PP (derived)','SV','dP_PDA_peak','dP_CoA_peak'};
-target_clin = [clinical.P_ao_mean_mmHg; clinical.P_ao_sys_mmHg; ...
-    clinical.P_ao_dia_mmHg; clinical.P_ao_sys_mmHg-clinical.P_ao_dia_mmHg; ...
-    clinical.SV_mL; clinical.dP_pda_mmHg; clinical.dP_coa_mmHg];
+target_names  = {'MAP','SBP','DBP','PP (derived)','SV','dP_PDA_peak','dP_CoA_peak'};
+weight_fields = {'MAP','SBP','DBP','PP','SV','dP_PDA','dP_CoA_peak'};
 output_fields = {'P_ao_mean','P_ao_sys','P_ao_dia','PP','SV_lv','dP_PDA_peak','DeltaP_coa_peak'};
+target_clin = [clinical.P_ao_mean_mmHg; clinical.P_ao_sys_mmHg; ...
+    clinical.P_ao_dia_mmHg; clinical.P_ao_sys_mmHg - clinical.P_ao_dia_mmHg; ...
+    clinical.SV_mL; clinical.dP_pda_mmHg; clinical.dP_coa_mmHg];
 
-fprintf('  PRIMARY OPTIMIZATION OUTPUTS\n');
-fprintf('  %-20s  %10s  %10s  %10s  %14s\n', ...
-    'Target', 'Clinical', 'Pre-Opt', 'Post-Opt', 'Error Post-Opt');
-fprintf('  %s\n', repmat('-', 1, 72));
+fprintf('  CLINICAL AGREEMENT  (Role: Target = in objective, Check = not fitted)\n');
+fprintf('  %-14s %-7s %9s %9s %9s %12s\n', ...
+    'Variable', 'Role', 'Clinical', 'Pre-Opt', 'Post-Opt', 'Error');
+fprintf('  %s\n', repmat('-', 1, 66));
 for i = 1:numel(target_names)
     pre_i  = def_nan(baseline_outputs, output_fields{i});
-    post_i = def_nan(opt_outputs, output_fields{i});
-    fprintf('  %-20s  %10.3f  %10.3f  %10.3f  %13.2f%%\n', ...
-        target_names{i}, target_clin(i), pre_i, post_i, pct_err(post_i, target_clin(i)));
+    post_i = def_nan(opt_outputs,      output_fields{i});
+    if isfield(weights, weight_fields{i}) && weights.(weight_fields{i}) > 0
+        role = 'Target';
+    else
+        role = 'Check';
+    end
+    fprintf('  %-14s %-7s %9.3f %9.3f %9.3f %11.2f%%\n', ...
+        target_names{i}, role, target_clin(i), pre_i, post_i, ...
+        pct_err(post_i, target_clin(i)));
 end
-fprintf('  %s\n', repmat('-', 1, 72));
-fprintf('\n');
+fprintf('  %s\n\n', repmat('-', 1, 66));
 
+% ---- Interaction outputs ----------------------------------------------
 fprintf('  CoA/PDA interaction outputs:\n');
 fprintf('    Proximal aortic mean       = %.2f mmHg\n', def_nan(opt_outputs, 'P_ao_proximal_mean'));
 fprintf('    Distal aortic mean         = %.2f mmHg\n', def_nan(opt_outputs, 'P_ao_distal_mean'));
 fprintf('    Mean-systolic dP_CoA       = %.2f mmHg\n', def_nan(opt_outputs, 'DeltaP_coa_mean_sys'));
-fprintf('    Q_CoA / Q_total            = %.3f\n', def_nan(opt_outputs, 'Q_coa_fraction'));
-fprintf('    Predicted severity         = %s\n', get_str_safe(opt_outputs, 'predicted_CoA_severity'));
-fprintf('    PDA modifier               = %s\n\n', get_str_safe(opt_outputs, 'pda_modifier_note'));
+fprintf('    Q_CoA / Q_total            = %.3f\n',      def_nan(opt_outputs, 'Q_coa_fraction'));
+fprintf('    Predicted severity         = %s\n',        get_str_safe(opt_outputs, 'predicted_CoA_severity'));
+fprintf('    PDA modifier               = %s\n\n',      get_str_safe(opt_outputs, 'pda_modifier_note'));
 
+% ---- Objective and geometry -------------------------------------------
 fprintf('  Objective J:    Baseline = %.6f  |  Final = %.6f\n', J_baseline, J_final);
-fprintf('  Improvement:    %.2f%%\n', 100*(J_baseline - J_final)/max(J_baseline,eps));
-fprintf('\n');
-fprintf('  Optimized CoA geometry:\n');
-fprintf('    stenosis_pct  = %.2f%%\n', stenosis_opt);
-fprintf('    coa_length_mm = %.2f mm\n\n', coa_length_opt);
+fprintf('  Improvement:    %.2f%%\n\n', 100 * (J_baseline - J_final) / max(J_baseline, eps));
+
+fprintf('  CoA geometry:\n');
+fprintf('    Anatomy-derived stenosis = %.2f%%  (DCoA / reference diameter)\n', clinical.stenosis_area_pct);
+fprintf('    Final stenosis_pct       = %.2f%%  (%s)\n', stenosis_opt, sten_mode);
+fprintf('    coa_length_mm            = %.2f mm  (%s)\n\n', coa_length_opt, len_mode);
 fprintf('  Results saved to: %s/\n', results_dir);
 fprintf('=========================================================================\n');
-
 
 %% =========================================================================
 %  LOCAL FUNCTIONS
