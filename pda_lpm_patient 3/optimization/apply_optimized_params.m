@@ -79,4 +79,3 @@ coa_length_opt         = max(0.1, coa_length_opt);
 fprintf('  [apply_optimized_params] Parameters applied successfully.\n');
 
 end
-s
