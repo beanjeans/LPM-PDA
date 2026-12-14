@@ -1,4 +1,4 @@
-function [J, sim_outputs] = objective_lbfgsb_pda_coa(x_opt, opt_config)
+function [J, sim_outputs] = objective_lbfgsb_pda_only(x_opt, opt_config)
 % OBJECTIVE_LBFGSB_PDA_COA
 % -----------------------------------------------------------------------
 % Objective function for bounded quasi-Newton (L-BFGS-B-style) optimization
@@ -73,9 +73,7 @@ end
 if params.R_systemic  <= 0 || params.C_sys      <= 0 || ...
    params.Emax_lv     <= 0 || params.Emin_lv    <= 0 || ...
    params.Emin_lv >= params.Emax_lv || params.C_ao <= 0 || ...
-   params.R_pa        <= 0 || params.R_shunt_pda <= 0 || ...
-   stenosis_pct       <= 0 || stenosis_pct       >= 100 || ...
-   coa_length_mm      <= 0
+   params.R_pa <= 0 || params.R_shunt_pda <= 0
     J          = opt_config.penalty;
     sim_outputs = [];
     return;

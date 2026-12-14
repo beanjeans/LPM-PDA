@@ -291,8 +291,6 @@ assert(all(ub > lb), 'Every upper bound must be greater than its lower bound.');
 opt_config.param_names   = opt_param_names;
 opt_config.fixed_params  = params_base;
 opt_config.clinical      = clinical;
-opt_config.stenosis_pct  = default_stenosis_pct;
-opt_config.coa_length_mm = default_coa_length_mm;
 opt_config.weights       = weights;
 opt_config.n_warmup      = n_warmup;
 opt_config.n_report      = n_report;
@@ -338,7 +336,7 @@ fprintf('\n');
 % =========================================================================
 fprintf('STEP 4: Running baseline simulation (pre-optimization)...\n');
 
-[J_baseline, baseline_outputs] = objective_lbfgsb_pda_coa(x0, opt_config);
+[J_baseline, baseline_outputs] = objective_lbfgsb_pda_only(x0, opt_config);
 fprintf('  Baseline objective J = %.6f\n\n', J_baseline);
 
 if isempty(baseline_outputs)
@@ -358,7 +356,7 @@ OPT_HISTORY_X   = z0';         % Store normalized parameter history
 OPT_HISTORY_J   = J_baseline;  % 1 × 1
 OPT_ITER_COUNT  = 0;
 
-obj_func = @(z) objective_lbfgsb_pda_coa( ...
+obj_func = @(z) objective_lbfgsb_pda_only( ...
     to_physical(z), opt_config);
 
 t_opt_start = tic;
@@ -396,7 +394,7 @@ J_history = OPT_HISTORY_J;
 % =========================================================================
 fprintf('STEP 6: Running final simulation with optimized parameters...\n');
 
-[J_final, opt_outputs] = objective_lbfgsb_pda_coa(x_opt, opt_config);
+[J_final, opt_outputs] = objective_lbfgsb_pda_only(x_opt, opt_config);
 fprintf('  Final objective J = %.6f  (improvement: %.2f%%)\n\n', ...
     J_final, 100 * (J_baseline - J_final) / max(J_baseline, eps));
 
@@ -455,7 +453,7 @@ mat_path = fullfile(results_dir, 'optimization_workspace.mat');
 save(mat_path, 'x_opt', 'x0', 'z_opt', 'z0', ...
     'J_opt', 'J_baseline', 'J_final', ...
     'x_history', 'z_history', 'J_history', 'opt_config', 'clinical', 'params_opt', ...
-    'stenosis_opt', 'coa_length_opt', 'baseline_outputs', 'opt_outputs', ...
+    'baseline_outputs', 'opt_outputs', ...
     'objective_mode', 'weights', 'primary_optimization_metrics', ...
     'objective_breakdown_baseline', 'objective_breakdown_final');
 fprintf('  Saved: %s\n\n', mat_path);
