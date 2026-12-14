@@ -23,7 +23,7 @@
 %
 % OUTPUT SELECTION (P01 / P02 — PDA_only):
 %   - Final table shows MAP and SV only.
-%   - CoA gradient, severity, and stenosis_pct are NOT reported.
+%   - No CoA is reported with 0 mmHg by convention. Lesion geometry is N/A.
 %   - stenosis_pct from optimization_workspace.mat is silently ignored.
 %   - CoA plots are not generated.
 %
@@ -108,10 +108,36 @@ params_pda     = build_patient_params(clinical, params_default);
 %  Fallback source  : results/optimization/optimized_parameters.csv
 %  If neither exists: print warning and continue with baseline parameters.
 % =========================================================================
+pda_fit             = [];
 opt_loaded          = false;   % whether any optimised params were successfully loaded
 applied_params_list = {};      % names of parameters actually written to params_pda
 
-if use_optimized_parameters
+if use_optimized_parameters && is_pda_only
+    fit_folder = clinical.patient_id;
+    if strcmpi(clinical.patient_id, 'P01')
+        fit_folder = 'P01_resistance_split';
+    end
+    opt_workspace = fullfile('results', 'optimization', fit_folder, ...
+        'optimization_workspace.mat');
+    fprintf('  Loading fit from: %s\n', opt_workspace);
+    if ~isfile(opt_workspace)
+        error('Run run_lbfgsb_optimization_pda_only for %s first. Missing %s.', ...
+            clinical.patient_id, opt_workspace);
+    end
+    ws_opt = load(opt_workspace, 'clinical', 'objective_mode', 'opt_outputs', 'opt_config');
+    if ~all(isfield(ws_opt, {'clinical', 'objective_mode', 'opt_outputs', 'opt_config'})) || ...
+            ~strcmp(ws_opt.clinical.patient_id, clinical.patient_id) || ...
+            ~strcmp(ws_opt.objective_mode, 'PDA_only') || ...
+            ~all(isfield(ws_opt.opt_outputs, {'params', 't_sol', 'X_sol', 'P_ao_mean', 'SV_lv'}))
+        error('The workspace does not contain a matching PDA-only fit for %s.', clinical.patient_id);
+    end
+    pda_fit = ws_opt.opt_outputs;
+    params_pda = pda_fit.params;
+    applied_params_list = ws_opt.opt_config.param_names;
+    opt_loaded = true;
+    fprintf('  Loaded complete PDA-only fit for %s from %s\n', ...
+        clinical.patient_id, opt_workspace);
+elseif use_optimized_parameters
 
     opt_workspace = fullfile('results', 'optimization', 'optimization_workspace.mat');
     opt_csv_path  = fullfile('results', 'optimization', 'optimized_parameters.csv');
@@ -128,21 +154,8 @@ if use_optimized_parameters
 
             [params_opt_raw, ~, ~] = apply_optimized_params(x_opt_loaded, opt_cfg);
 
-            if strcmp(disease_mode, 'PDA_only')
-                params_pda.Emax_lv    = params_opt_raw.Emax_lv;
-                params_pda.Emin_lv    = params_opt_raw.Emin_lv;
-                params_pda.Emax_rv    = params_opt_raw.Emax_rv;
-                params_pda.Emin_rv    = params_opt_raw.Emin_rv;
-                params_pda.R_systemic = params_opt_raw.R_systemic;
-                applied_params_list   = {'Emax_lv', 'Emin_lv', 'Emax_rv', 'Emin_rv', 'R_systemic'};
-                fprintf('  PDA-only patient detected. Applying optimized PDA/systemic parameters only.\n');
-                fprintf('  Applied optimized parameters: Emax_lv, R_systemic.\n');
-                fprintf('  Ignored CoA parameters for PDA-only mode.\n');
-            else
-                params_pda          = params_opt_raw;
-                applied_params_list = opt_cfg.param_names;
-                fprintf('  Applied all optimised parameters for PDA_CoA mode.\n');
-            end
+            params_pda = params_opt_raw;
+            applied_params_list = opt_cfg.param_names;
             opt_loaded = true;
 
         else
@@ -155,23 +168,14 @@ if use_optimized_parameters
         fprintf('  Workspace .mat not found. Loading from CSV fallback: %s\n', opt_csv_path);
         opt_table = readtable(opt_csv_path);
 
-        [params_pda, applied_params_list, ignored_list] = ...
+        [params_pda, applied_params_list, ~] = ...
             apply_optimized_params_to_lpm(params_pda, opt_table, disease_mode);
 
         opt_loaded = ~isempty(applied_params_list);
 
-        if strcmp(disease_mode, 'PDA_only')
-            fprintf('  PDA-only patient detected. Applying optimized PDA/systemic parameters only.\n');
-            if ~isempty(applied_params_list)
-                fprintf('  Applied optimized parameters: %s\n', strjoin(applied_params_list, ', '));
-            end
-            if ~isempty(ignored_list)
-                fprintf('  Ignored CoA parameters for PDA-only mode.\n');
-            end
-        else
-            if ~isempty(applied_params_list)
-                fprintf('  Applied optimised parameters (PDA_CoA): %s\n', strjoin(applied_params_list, ', '));
-            end
+        if opt_loaded
+            fprintf('  Applied optimised parameters (PDA_CoA): %s\n', ...
+                strjoin(applied_params_list, ', '));
         end
 
     else
@@ -216,16 +220,28 @@ fprintf('%s\n\n', repmat('-', 1, 44));
 %  STEP 4 — SIMULATE PDA-ONLY BASELINE
 %  Always uses system_rhs_pda.m (no CoA module) regardless of disease mode.
 % =========================================================================
-fprintf('STEP 4: Simulating PDA-only cardiovascular model (baseline)...\n');
-
-rhs_pda     = @(t, X) system_rhs_pda(t, X, params_pda);
-n_warmup    = 8;    % Warm-up cycles before reporting (transient settling)
-n_report    = 2;    % Steady-state cycles to analyse
-
-[t_sol_pda, X_sol_pda] = integrate_system(rhs_pda, params_pda, n_warmup, n_report);
-
+n_warmup = 8;
+n_report = 2;
+if isempty(pda_fit)
+    fprintf('STEP 4: Simulating PDA-only baseline...\n');
+    rhs_pda = @(t, X) system_rhs_pda(t, X, params_pda);
+    [t_sol_pda, X_sol_pda] = integrate_system(rhs_pda, params_pda, n_warmup, n_report);
+    pda_label = 'PDA Only (Baseline)';
+else
+    fprintf('STEP 4: Reporting the saved PDA-only optimization simulation...\n');
+    t_sol_pda = pda_fit.t_sol;
+    X_sol_pda = pda_fit.X_sol;
+    pda_label = 'PDA Only (Optimized)';
+end
 results_pda = compute_clinical_indices(t_sol_pda, X_sol_pda, params_pda, ...
-                                       clinical, 'PDA Only (Baseline)');
+                                       clinical, pda_label);
+if ~isempty(pda_fit)
+    agreement_error = [results_pda.model.P_ao_mean - pda_fit.P_ao_mean, ...
+                       results_pda.model.SV_lv - pda_fit.SV_lv];
+    if any(~isfinite(agreement_error)) || any(abs(agreement_error) > 1e-6)
+        error('MAP/SV differ from the saved fit. Check compute_clinical_indices and rerun optimization.');
+    end
+end
 
 %% =========================================================================
 %  STEP 5 — VIRTUAL CoA SCENARIOS (PDA_CoA patients only)
@@ -302,10 +318,16 @@ fprintf('STEP 6: Generating figures...\n');
 
 plot_results(t_sol_pda, X_sol_pda, results_pda, coa_scenarios, clinical.patient_id, params_pda);
 
+if is_pda_only
+    % Report lesion-specific gradients by convention for the PDA-only circuit.
+    results_pda.model.DeltaP_coa_peak = 0;
+    results_pda.model.DeltaP_coa_mean_sys = 0;
+    results_pda.model.predicted_CoA_severity = 'No CoA';
+end
+
 %% =========================================================================
-%  STEP 7 — CoA SEVERITY TABLE (PDA_CoA patients only)
-%  For PDA_only patients this step is skipped entirely.
-%  CoA gradient is never shown as 0 mmHg — it is simply not reported.
+%  STEP 7 — CoA SEVERITY SUMMARY
+%  The PDA-only report uses 0 mmHg by convention.
 % =========================================================================
 if strcmp(disease_mode, 'PDA_CoA') && ~isempty(coa_scenarios)
 
@@ -337,9 +359,12 @@ if strcmp(disease_mode, 'PDA_CoA') && ~isempty(coa_scenarios)
     fprintf('  NOTE: PDA (if present) may reduce dP_CoA and mask true CoA severity.\n');
     fprintf('%s\n\n', repmat('=', 1, 89));
 
-else
-    fprintf('STEP 7: PDA-only patient — no CoA severity classification applied.\n');
-    fprintf('  No CoA module is applied for this patient.\n\n');
+elseif is_pda_only
+    fprintf('\nSTEP 7: CoA Severity Summary\n');
+    fprintf('  Category: %s\n', results_pda.model.predicted_CoA_severity);
+    fprintf('  Peak CoA gradient: %.1f mmHg (reporting convention)\n', ...
+        results_pda.model.DeltaP_coa_peak);
+    fprintf('  Stenosis and lesion length: N/A\n\n');
 end
 
 %% =========================================================================
@@ -452,8 +477,17 @@ else
         'coa_scenarios', 'params_pda', 'clinical');
     fprintf('  Saved: %s\n', mat_path_lpm);
 
-    % --- 9b. Save CoA severity summary as CSV ---
-    rows_cell = {};
+end
+
+% Save the same CoA summary columns for both model configurations.
+if is_pda_only
+    mc = results_pda.model;
+    rows_cell = {clinical.patient_id, 'PDA Only', NaN, NaN, 'N/A', ...
+        mc.DeltaP_coa_peak, mc.DeltaP_coa_mean_sys, NaN, ...
+        mc.predicted_CoA_severity, mc.P_ao_mean, mc.CO_Lmin, ...
+        mc.SV_lv, mc.EF_lv * 100, mc.Qp_Qs};
+else
+    rows_cell = cell(0, 14);
     for s_idx = 1:length(coa_scenarios)
         sc = coa_scenarios{s_idx};
         mc = sc.indices.model;
@@ -472,17 +506,16 @@ else
         rows_cell{end, 13}  = mc.EF_lv * 100;
         rows_cell{end, 14}  = mc.Qp_Qs;
     end
-
-    T_lpm = cell2table(rows_cell, 'VariableNames', { ...
-        'PatientID', 'Scenario', 'Stenosis_pct', 'Length_mm', 'Length_category', ...
-        'DeltaP_peak_mmHg', 'DeltaP_mean_sys_mmHg', 'Q_coa_fraction', ...
-        'Predicted_severity', 'MAP_mmHg', 'CO_Lmin', 'SV_mL', 'EF_pct', 'Qp_Qs'});
-
-    csv_path_lpm = fullfile(results_dir_lpm, sprintf('lpm_coa_summary_%s.csv', patient_id_safe));
-    writetable(T_lpm, csv_path_lpm);
-    fprintf('  Saved: %s\n', csv_path_lpm);
-
 end
+
+T_lpm = cell2table(rows_cell, 'VariableNames', { ...
+    'PatientID', 'Scenario', 'Stenosis_pct', 'Length_mm', 'Length_category', ...
+    'DeltaP_peak_mmHg', 'DeltaP_mean_sys_mmHg', 'Q_coa_fraction', ...
+    'Predicted_severity', 'MAP_mmHg', 'CO_Lmin', 'SV_mL', 'EF_pct', 'Qp_Qs'});
+
+csv_path_lpm = fullfile(results_dir_lpm, sprintf('lpm_coa_summary_%s.csv', patient_id_safe));
+writetable(T_lpm, csv_path_lpm);
+fprintf('  Saved: %s\n', csv_path_lpm);
 
 % --- 9c. Export all open figures as PNG ---
 fig_handles = findall(0, 'Type', 'figure');
