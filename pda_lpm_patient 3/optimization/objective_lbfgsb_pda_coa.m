@@ -54,6 +54,9 @@ w = opt_config.weights;
 stenosis_pct  = opt_config.stenosis_pct;
 coa_length_mm = opt_config.coa_length_mm;
 
+R_total = params.R_ao + params.R_systemic;
+arterial_fraction = params.R_ao / R_total;
+
 % Apply each optimized parameter to the struct
 for k = 1:length(opt_config.param_names)
     pname = opt_config.param_names{k};
@@ -64,6 +67,10 @@ for k = 1:length(opt_config.param_names)
             params.R_systemic = val;
         case 'C_sys'
             params.C_sys = val;
+        case 'R_total'
+            R_total = val;
+        case 'arterial_fraction'
+            arterial_fraction = val;
         case 'Emax_lv'
             params.Emax_lv = val;
             params.Emin_lv = val * 0.05;   % Maintain 5% diastolic ratio
@@ -83,6 +90,11 @@ for k = 1:length(opt_config.param_names)
         otherwise
             % Unknown parameter name — silently ignore (safety)
     end
+end
+
+if ismember('R_total', opt_config.param_names)
+    params.R_ao = arterial_fraction * R_total;
+    params.R_systemic = (1 - arterial_fraction) * R_total;
 end
 
 %% 2. Physical validity guard
@@ -324,5 +336,7 @@ sim_outputs.objective_breakdown   = objective_breakdown;
 sim_outputs.t_sol  = t_sol;
 sim_outputs.X_sol  = X_sol;
 sim_outputs.params = params_coa;
+sim_outputs.stenosis_pct = stenosis_pct;
+sim_outputs.coa_length_mm = coa_length_mm;
 
 end

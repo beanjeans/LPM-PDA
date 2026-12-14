@@ -126,7 +126,15 @@ params_coa.severity_thresholds = sev_thr;
 %  4. CoA Geometry (from stenosis percentage)
 % -----------------------------------------------------------------------
 % Reference aorta diameter = ascending aorta from echocardiography
-D_ref_m     = clinical.D_aao_mm * uc.mm_to_m;       % [mm] → [m]
+% Select the reference diameter before computing the CoA geometry.
+D_ref_mm = clinical.D_aao_mm;
+if isfield(clinical, 'D_coa_ref_mm')
+    D_ref_mm = clinical.D_coa_ref_mm;
+end
+
+D_ref_m = D_ref_mm * uc.mm_to_m;
+D_coa_eff_m = D_ref_m * sqrt(1 - stenosis_pct / 100);
+A_coa_m2 = pi * (D_coa_eff_m / 2)^2;
 
 % Effective CoA orifice diameter
 %   Area stenosis: A_coa / A_ref = 1 - stenosis_pct/100
@@ -175,16 +183,15 @@ params_coa.X0(13) = 0;                                            % [mL/s]
 %  9. Set Scenario Flag and Metadata
 % -----------------------------------------------------------------------
 params_coa.scenario_coa   = true;
-params_coa.stenosis_pct   = stenosis_pct;                        % [%]
+params_coa.stenosis_pct   = stenosis_pct;                       % [%]
 params_coa.D_coa_eff_mm   = D_coa_eff_m * uc.m_to_mm;           % [mm] — for reporting
-params_coa.D_ref_mm       = clinical.D_aao_mm;                   % [mm]
+params_coa.D_ref_mm       = D_ref_mm;                           % [mm]
 
 %% -----------------------------------------------------------------------
 %  10. Display CoA parameters
 % -----------------------------------------------------------------------
 fprintf('--- VIRTUAL CoA PARAMETERS (Stenosis: %.0f%% | Length: %.1f mm — %s) ---\n', ...
     stenosis_pct, coa_length_mm, params_coa.coa_length_category);
-fprintf('  D_ref (AscAo):     %.2f mm\n', params_coa.D_ref_mm);
 fprintf('  D_coa_eff:         %.2f mm\n', params_coa.D_coa_eff_mm);
 fprintf('  CoA length:        %.1f mm  [%s CoA]\n', coa_length_mm, params_coa.coa_length_category);
 fprintf('  R_coa_viscous:     %.4f mmHg·s/mL\n', params_coa.R_coa_viscous);

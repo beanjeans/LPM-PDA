@@ -80,7 +80,8 @@ patient_idx = 3;    % Patient row index in patient_data.csv (1-based)
 %  Do NOT apply this extended setup to Patient 1.
 opt_param_names = {
     'Emax_lv'         % LV peak elastance                   [mmHg/mL]
-    'R_systemic'      % Systemic vascular resistance        [mmHg·s/mL]
+    'R_total'
+    'arterial_fraction'
     'R_pa'            % Pulmonary arterial resistance       [mmHg·s/mL]
     'R_shunt_pda'     % PDA shunt resistance                [mmHg·s/mL]
     'C_ao'            % Proximal aortic compliance          [mL/mmHg]
@@ -92,11 +93,12 @@ opt_param_names = {
 %  Chosen from physiological literature (neonatal/paediatric ranges).
 opt_bounds = [
 %   Lower    Upper
-    5.0,     40.0    % Emax_lv      [mmHg/mL]   — allometric range
-    1.0,     20.0    % R_systemic   [mmHg·s/mL] — physiological SVR range
-    0.05,    12.0    % R_pa         [mmHg·s/mL] — pulmonary arterial resistance
-    1.0,     15.0    % R_shunt_pda  [mmHg·s/mL] — PDA shunt resistance
-    0.0001,  0.003   % C_ao         [mL/mmHg]
+    5.0,     40.0   % Emax_lv      [mmHg/mL]   — allometric range
+    1.87,    20.87  % R_total = R_ao + R_systemic   [mmHg·s/mL]
+    0.01,    0.30   % arterial_fraction = R_ao /  R_total
+    0.05,    12.0   % R_pa         [mmHg·s/mL] — pulmonary arterial resistance
+    1.0,     15.0   % R_shunt_pda  [mmHg·s/mL] — PDA shunt resistance
+    0.0001,  0.003  % C_ao         [mL/mmHg]
     5.0,    99.0    % stenosis_pct [%]
 ];
 % C_sys is fixed from the clinical SV/MAP estimate.
@@ -218,6 +220,7 @@ end
 % isthmus reference diameter. This supplies an anatomy-based initial guess;
 % the optimizer only explores the constrained severe-anatomy interval.
 coa_ref_diam_mm = clinical.D_isthmus_mm;
+clinical.D_coa_ref_mm = coa_ref_diam_mm;
 if ~isfinite(coa_ref_diam_mm) || coa_ref_diam_mm <= clinical.D_coa_mm
     coa_ref_diam_mm = clinical.D_dta_mm;
 end
@@ -323,6 +326,11 @@ for k = 1:length(opt_param_names)
     pname = opt_param_names{k};
     switch pname
         case 'R_systemic',    x0(k) = params_base.R_systemic;
+        case 'R_total'
+            x0(k) = params_base.R_ao + params_base.R_systemic;
+        case 'arterial_fraction'
+            x0(k) = params_base.R_ao / ...
+                (params_base.R_ao + params_base.R_systemic);
         case 'C_sys',         x0(k) = params_base.C_sys;
         case 'Emax_lv',       x0(k) = params_base.Emax_lv;
         case 'stenosis_pct',  x0(k) = default_stenosis_pct;
@@ -409,11 +417,12 @@ fprintf('  Final objective J = %.6f  (improvement: %.2f%%)\n\n', ...
     J_final, 100 * (J_baseline - J_final) / max(J_baseline, eps));
 
 if isempty(opt_outputs)
-    warning('RUN_LBFGSB: Post-optimization simulation failed. Reporting x_opt only.');
+    error('P03 final simulation failed. No new fit was saved.');
 end
 
-% Also build the optimized params struct for full simulation/reporting
-[params_opt, stenosis_opt, coa_length_opt] = apply_optimized_params(x_opt, opt_config);
+params_opt = opt_outputs.params;
+stenosis_opt = opt_outputs.stenosis_pct;
+coa_length_opt = opt_outputs.coa_length_mm;
 
 % =========================================================================
 %  STEP 7 — SAVE RESULTS TO CSV
