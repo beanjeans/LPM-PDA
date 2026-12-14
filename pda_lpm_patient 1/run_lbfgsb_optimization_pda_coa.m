@@ -153,7 +153,7 @@ clinical.patient_id         = row.PatientID{1};
 if ~ismember(string(clinical.patient_id), ["P01", "P02"])
     error('This PDA-only optimizer is configured for P01 and P02.');
 end
-results_dir = fullfile('results', 'optimization', clinical.patient_id);
+results_dir = fullfile(fileparts(mfilename('fullpath')), 'results', 'optimization');
 if ~isfolder(results_dir)
     mkdir(results_dir);
 end
