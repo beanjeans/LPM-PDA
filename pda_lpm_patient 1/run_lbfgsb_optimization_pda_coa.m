@@ -153,7 +153,7 @@ clinical.patient_id         = row.PatientID{1};
 if ~ismember(string(clinical.patient_id), ["P01", "P02"])
     error('This PDA-only optimizer is configured for P01 and P02.');
 end
-results_dir = fullfile('results', 'optimization', 'P01_resistance_split');
+results_dir = fullfile('results', 'optimization', clinical.patient_id);
 if ~isfolder(results_dir)
     mkdir(results_dir);
 end
@@ -321,38 +321,14 @@ for k = 1:length(opt_param_names)
     x0(k) = max(lb(k), min(ub(k), x0(k)));
 end
 
-% Baseline-centred weak prior used to stabilize the expanded parameter set.
+% Use the baseline as the reference for the parameter prior.
 opt_config.x_reference = x0;
 opt_config.lb = lb;
 opt_config.ub = ub;
 
-% Normalize physical parameters x to optimizer variables z in [0,1].
+% Convert the baseline starting point to normalized optimizer coordinates.
 z0 = (x0 - lb) ./ (ub - lb);
 to_physical = @(z) lb + z .* (ub - lb);
-
-previous = load(fullfile('results', 'optimization', 'P01', ...
-    'optimization_workspace.mat'), 'opt_outputs', 'clinical');
-assert(strcmp(previous.clinical.patient_id, 'P01') && ...
-    size(previous.opt_outputs.X_sol, 2) == 11, ...
-    'Use the saved P01 PDA-only workspace for the warm start.');
-
-p = previous.opt_outputs.params;
-x_start = x0;
-
-for k = 1:numel(opt_param_names)
-    name = opt_param_names{k};
-    switch name
-        case 'R_total'
-            x_start(k) = p.R_ao + p.R_systemic;
-        case 'arterial_fraction'
-            x_start(k) = 0.02;
-        otherwise
-            x_start(k) = p.(name);
-    end
-end
-
-x_start = min(max(x_start, lb), ub);
-z_start = (x_start - lb) ./ (ub - lb);
 
 fprintf('  Optimizing %d parameters:\n', length(opt_param_names));
 fprintf('  %-18s  %10s  %8s  %8s\n', 'Parameter', 'x0', 'LB', 'UB');
@@ -393,7 +369,7 @@ obj_func = @(z) objective_lbfgsb_pda_only( ...
 t_opt_start = tic;
 
 [z_opt, J_opt, exitflag, output_struct] = fmincon( ...
-    obj_func, z_start, ...
+    obj_func, z0, ...
     [], [], [], [], ...
     zeros(size(z0)), ones(size(z0)), ...
     [], fmincon_opts);

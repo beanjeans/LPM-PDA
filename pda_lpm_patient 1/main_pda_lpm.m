@@ -81,7 +81,7 @@ is_pda_only = (clinical.dP_coa_mmHg <= 0) && ...
 if is_pda_only
     disease_mode = 'PDA_only';
     fprintf('  Disease mode: PDA_only\n');
-    fprintf('  PDA-only patient detected. Applying optimized PDA/systemic parameters only: Emax_lv and R_systemic.\n');
+    fprintf('  PDA-only patient detected.\n');
     fprintf('  CoA geometry parameters are ignored for this patient.\n\n');
 else
     disease_mode = 'PDA_CoA';
@@ -113,11 +113,7 @@ opt_loaded          = false;   % whether any optimised params were successfully 
 applied_params_list = {};      % names of parameters actually written to params_pda
 
 if use_optimized_parameters && is_pda_only
-    fit_folder = clinical.patient_id;
-    if strcmpi(clinical.patient_id, 'P01')
-        fit_folder = 'P01_resistance_split';
-    end
-    opt_workspace = fullfile('results', 'optimization', fit_folder, ...
+    opt_workspace = fullfile('results', 'optimization', clinical.patient_id, ...
         'optimization_workspace.mat');
     fprintf('  Loading fit from: %s\n', opt_workspace);
     if ~isfile(opt_workspace)
