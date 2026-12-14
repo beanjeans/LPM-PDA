@@ -71,7 +71,8 @@ patient_idx = 1;    % Patient row index in patient_data.csv (1-based)
 %  Includes baseline top GSA rankers plus parallel shunt and compliance pathways.
 opt_param_names = {
     'Emax_lv'         % LV peak elastance         [mmHg/mL]    — Systolic contractility
-    'R_systemic'      % Total systemic resistance [mmHg·s/mL]  — Downstream SVR
+    'R_total'
+    'arterial_fraction'
     'R_shunt_pda'     % PDA shunt resistance      [mmHg·s/mL]  — Trans-ductal flow control
     'R_pa'            % Pulmonary resistance      [mmHg·s/mL]  — Downstream PVR
     'C_sys'           % Systemic compliance       [mL/mmHg]    — Peripheral storage
@@ -83,7 +84,8 @@ opt_param_names = {
 opt_bounds = [
 %   Lower    Upper
     5.0,     40.0   % Emax_lv      [mmHg/mL]
-    1.0,     20.0   % R_systemic   [mmHg·s/mL]
+    1.87,    20.87  % R_total = R_ao + R_systemic   [mmHg·s/mL]
+    0.01,    0.30   % arterial_fraction = R_ao /  R_total
     1.0,     15.0   % R_shunt_pda  [mmHg·s/mL]
     0.05,    12.0   % R_pa         [mmHg·s/mL]
     0.05,    0.5    % C_sys        [mL/mmHg]
@@ -91,31 +93,32 @@ opt_bounds = [
 ];
 
 %% A4. Objective mode and weights
-objective_mode = 'expanded_physiological_targets';
+objective_mode = 'PDA_only';
 primary_optimization_metrics = {'MAP', 'SV', 'SBP', 'DBP', 'dP_PDA', ...
     'dP_CoA_peak', 'Qp_Qs', 'EF_lv', 'EDV_lv'};
 
 weights.MAP          = 10.0;  % Primary systemic pressure target
 weights.SV           = 20.0;   % Primary stroke volume target
-weights.SBP          = 2.0;   % Constrains systolic peak and elastance
-weights.DBP          = 2.0;   % Constrains diastolic decay and compliance
+weights.SBP          = 6.0;   % Constrains systolic peak and elastance
+weights.DBP          = 6.0;   % Constrains diastolic decay and compliance
 weights.PP           = 0.0;   % Avoid double-counting SBP and DBP
-weights.dP_PDA       = 3.0;   % Ductal pressure gradient (prevents runaway shunt)
+weights.dP_PDA       = 1.0;   % Ductal pressure gradient (prevents runaway shunt)
 weights.dP_CoA_peak  = 0.0;   % P01 has no measured CoA gradient
 weights.dP_CoA_mean  = 0.0;   % Disabled
 weights.Q_CoA_frac   = 0.0;   % Disabled
 weights.Qp_Qs        = 0.0;   % Enable only when clinically measured
 weights.EF_lv        = 0.0;   % Enable only when clinically measured
 weights.EDV_lv       = 0.0;   % Enable only when clinically measured
-weights.parameter_prior = 0.1; % Weak regularization for identifiability
+weights.parameter_prior = 0.05; % Weak regularization for identifiability
+weights.primary_barrier  = 100.0; % Strong penalty beyond 10% MAP/SV error
 
 %% A5. Fixed CoA geometry (OFF)
 % default_stenosis_pct   =  0.1;   % [%]  — starting geometry
 % default_coa_length_mm  =  5.0;   % [mm] — mid-range scenario
 
 %% A6. Solver settings
-n_warmup = 15;    % Longer settling period for a smoother objective
-n_report = 3;     % Reporting cycles used to calculate outputs
+n_warmup = 8;    % Longer settling period for a smoother objective
+n_report = 2;     % Reporting cycles used to calculate outputs
 penalty  = 1e6;   % Objective value returned on ODE/build failure
 
 %% A7. fmincon options
@@ -126,8 +129,8 @@ fmincon_opts = optimoptions('fmincon', ...
     'Display',                'iter', ...
     'MaxIterations',          300, ...
     'MaxFunctionEvaluations', 5000, ...
-    'OptimalityTolerance',    1e-4, ...
-    'StepTolerance',          1e-6, ...
+    'OptimalityTolerance',    1e-7, ...
+    'StepTolerance',          1e-8, ...
     'FiniteDifferenceType',   'central', ...
     'FiniteDifferenceStepSize', 1e-3, ...
     'ScaleProblem',           true, ...
@@ -150,7 +153,7 @@ clinical.patient_id         = row.PatientID{1};
 if ~ismember(string(clinical.patient_id), ["P01", "P02"])
     error('This PDA-only optimizer is configured for P01 and P02.');
 end
-results_dir = fullfile('results', 'optimization', clinical.patient_id);
+results_dir = fullfile('results', 'optimization', 'P01_resistance_split');
 if ~isfolder(results_dir)
     mkdir(results_dir);
 end
@@ -302,7 +305,11 @@ x0 = zeros(length(opt_param_names), 1);
 for k = 1:length(opt_param_names)
     pname = opt_param_names{k};
     switch pname
-        case 'R_systemic',    x0(k) = params_base.R_systemic;
+        case 'R_total'
+            x0(k) = params_base.R_ao + params_base.R_systemic;
+        case 'arterial_fraction'
+            x0(k) = params_base.R_ao / ...
+                (params_base.R_ao + params_base.R_systemic);
         case 'C_sys',         x0(k) = params_base.C_sys;
         case 'Emax_lv',       x0(k) = params_base.Emax_lv;
         case 'R_shunt_pda',   x0(k) = params_base.R_shunt_pda;
@@ -322,6 +329,30 @@ opt_config.ub = ub;
 % Normalize physical parameters x to optimizer variables z in [0,1].
 z0 = (x0 - lb) ./ (ub - lb);
 to_physical = @(z) lb + z .* (ub - lb);
+
+previous = load(fullfile('results', 'optimization', 'P01', ...
+    'optimization_workspace.mat'), 'opt_outputs', 'clinical');
+assert(strcmp(previous.clinical.patient_id, 'P01') && ...
+    size(previous.opt_outputs.X_sol, 2) == 11, ...
+    'Use the saved P01 PDA-only workspace for the warm start.');
+
+p = previous.opt_outputs.params;
+x_start = x0;
+
+for k = 1:numel(opt_param_names)
+    name = opt_param_names{k};
+    switch name
+        case 'R_total'
+            x_start(k) = p.R_ao + p.R_systemic;
+        case 'arterial_fraction'
+            x_start(k) = 0.02;
+        otherwise
+            x_start(k) = p.(name);
+    end
+end
+
+x_start = min(max(x_start, lb), ub);
+z_start = (x_start - lb) ./ (ub - lb);
 
 fprintf('  Optimizing %d parameters:\n', length(opt_param_names));
 fprintf('  %-18s  %10s  %8s  %8s\n', 'Parameter', 'x0', 'LB', 'UB');
@@ -362,7 +393,7 @@ obj_func = @(z) objective_lbfgsb_pda_only( ...
 t_opt_start = tic;
 
 [z_opt, J_opt, exitflag, output_struct] = fmincon( ...
-    obj_func, z0, ...
+    obj_func, z_start, ...
     [], [], [], [], ...
     zeros(size(z0)), ones(size(z0)), ...
     [], fmincon_opts);
@@ -523,12 +554,6 @@ fprintf('  %s\n', repmat('-', 1, 66));
 fprintf('\n');
 fprintf('  Objective J:    Baseline = %.6f  |  Final = %.6f\n', J_baseline, J_final);
 fprintf('  Improvement:    %.2f%%\n', 100*(J_baseline - J_final)/max(J_baseline,eps));
-fprintf('\n');
-fprintf('  Optimized parameters:\n');
-fprintf('    stenosis_pct  = %.2f%%\n', stenosis_opt);
-fprintf('    coa_length_mm = %.2f mm  (fixed geometry; not optimized)\n', coa_length_opt);
-fprintf('\n');
-fprintf('  Expanded physiological targets and weak parameter priors were used.\n');
 fprintf('\n');
 fprintf('  Results saved to: %s/\n', results_dir);
 fprintf('=========================================================================\n');

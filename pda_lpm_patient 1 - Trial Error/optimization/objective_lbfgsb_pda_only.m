@@ -33,6 +33,9 @@ params = opt_config.fixed_params;
 clinical = opt_config.clinical;
 w = opt_config.weights;
 
+R_total = params.R_ao + params.R_systemic;
+arterial_fraction = params.R_ao / R_total;
+fit_resistance_split = ismember('R_total', opt_config.param_names);
 
 for k = 1:length(opt_config.param_names)
     pname = opt_config.param_names{k};
@@ -41,6 +44,10 @@ for k = 1:length(opt_config.param_names)
     switch pname
         case 'R_systemic'
             params.R_systemic = val;
+        case 'R_total'
+            R_total = val;
+        case 'arterial_fraction'
+            arterial_fraction = val;
         case 'C_sys'
             params.C_sys = val;
         case 'Emax_lv'
@@ -59,6 +66,11 @@ for k = 1:length(opt_config.param_names)
         case 'R_pa'
             params.R_pa = val;
     end
+end
+
+if fit_resistance_split
+    params.R_ao = arterial_fraction * R_total;
+    params.R_systemic = (1 - arterial_fraction) * R_total;
 end
 
 %% 2. Physical validity guard

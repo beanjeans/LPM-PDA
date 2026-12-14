@@ -113,8 +113,13 @@ opt_loaded          = false;   % whether any optimised params were successfully 
 applied_params_list = {};      % names of parameters actually written to params_pda
 
 if use_optimized_parameters && is_pda_only
-    opt_workspace = fullfile('results', 'optimization', clinical.patient_id, ...
+    fit_folder = clinical.patient_id;
+    if strcmpi(clinical.patient_id, 'P01')
+        fit_folder = 'P01_resistance_split';
+    end
+    opt_workspace = fullfile('results', 'optimization', fit_folder, ...
         'optimization_workspace.mat');
+    fprintf('  Loading fit from: %s\n', opt_workspace);
     if ~isfile(opt_workspace)
         error('Run run_lbfgsb_optimization_pda_only for %s first. Missing %s.', ...
             clinical.patient_id, opt_workspace);
