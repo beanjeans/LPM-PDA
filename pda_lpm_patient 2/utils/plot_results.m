@@ -1,5 +1,5 @@
 function plot_results(t_sol_pda, X_sol_pda, results_pda, ...
-                      coa_scenarios, patient_id)
+                      coa_scenarios, patient_id, params_pda)
 % PLOT_RESULTS
 % -----------------------------------------------------------------------
 % Generates publication-ready figures comparing PDA-only and virtual
@@ -48,7 +48,12 @@ idx_pda  = results_pda.model;   % shorthand
 %% =========================================================================
 %  FIGURE 1: PDA-BASELINE PRESSURE WAVEFORMS
 % =========================================================================
-params_pda = coa_scenarios{1}.params;  % pull params for index struct
+if nargin < 6 || isempty(params_pda)
+    if isempty(coa_scenarios)
+        error('PDA-only plotting requires params_pda as the sixth input.');
+    end
+    params_pda = coa_scenarios{1}.params;
+end
 pda_idx    = params_pda.idx;
 
 fig1 = figure('Units', 'centimeters', 'Position', [0 0 22 14], 'Color', 'w');

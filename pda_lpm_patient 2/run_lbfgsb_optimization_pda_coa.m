@@ -13,7 +13,7 @@
 %   Uses MATLAB fmincon with the interior-point algorithm, bound constraints,
 %   normalized variables, and a limited-memory BFGS Hessian approximation.
 %
-%   Patient 2 is PDA-only. MAP, SV, SBP, DBP, and dP_PDA are calibrated.
+%   Patient 1 is PDA-only. MAP, SV, SBP, DBP, and dP_PDA are calibrated.
 %   Virtual CoA geometry remains fixed near zero during calibration and is
 %   introduced later during the virtual CoA experiment.
 %
@@ -71,7 +71,8 @@ patient_idx = 2;    % Patient row index in patient_data.csv (1-based)
 %  Includes baseline top GSA rankers plus parallel shunt and compliance pathways.
 opt_param_names = {
     'Emax_lv'         % LV peak elastance         [mmHg/mL]    — Systolic contractility
-    'R_systemic'      % Total systemic resistance [mmHg·s/mL]  — Downstream SVR
+    'R_total'
+    'arterial_fraction'
     'R_shunt_pda'     % PDA shunt resistance      [mmHg·s/mL]  — Trans-ductal flow control
     'R_pa'            % Pulmonary resistance      [mmHg·s/mL]  — Downstream PVR
     'C_sys'           % Systemic compliance       [mL/mmHg]    — Peripheral storage
@@ -82,42 +83,42 @@ opt_param_names = {
 %  Physiological neonatal bounds (matching allometric scaling ranges).
 opt_bounds = [
 %   Lower    Upper
-    3.0,     20.0   % Emax_lv      [mmHg/mL]
-    1.0,     15.0   % R_systemic   [mmHg·s/mL]
-    0.5,     20.0   % R_shunt_pda  [mmHg·s/mL]
-    0.05,    2.0    % R_pa         [mmHg·s/mL]
+    5.0,     40.0   % Emax_lv      [mmHg/mL]
+    1.87,    20.87  % R_total = R_ao + R_systemic   [mmHg·s/mL]
+    0.01,    0.30   % arterial_fraction = R_ao /  R_total
+    1.0,     15.0   % R_shunt_pda  [mmHg·s/mL]
+    0.05,    12.0   % R_pa         [mmHg·s/mL]
     0.05,    0.5    % C_sys        [mL/mmHg]
-    0.0001,  0.002  % C_ao         [mL/mmHg]
+    0.0001,  0.003  % C_ao         [mL/mmHg]
 ];
 
 %% A4. Objective mode and weights
-objective_mode = 'expanded_physiological_targets';
-primary_optimization_metrics = {
-    'MAP', 'SBP', 'DBP', 'SV', 'dP_PDA'
-};
-weights.MAP          = 1.0;
-weights.SV           = 1.0;
-weights.SBP          = 1.0;   % Constrain the systolic peak directly
-weights.DBP          = 1.0;   % Constrain the diastolic trough directly
-weights.PP           = 0.0;   % Derived check only: PP = SBP - DBP
-weights.dP_PDA       = 1.0;
+objective_mode = 'PDA_only';
+primary_optimization_metrics = {'MAP', 'SV', 'SBP', 'DBP', 'dP_PDA', ...
+    'dP_CoA_peak', 'Qp_Qs', 'EF_lv', 'EDV_lv'};
 
-weights.dP_CoA_peak  = 0.0;
-weights.dP_CoA_mean  = 0.0;
-weights.Q_CoA_frac   = 0.0;
-weights.Qp_Qs        = 0.0;
-weights.EF_lv        = 0.0;
-weights.EDV_lv       = 0.0;
+weights.MAP          = 10.0;  % Primary systemic pressure target
+weights.SV           = 20.0;   % Primary stroke volume target
+weights.SBP          = 6.0;   % Constrains systolic peak and elastance
+weights.DBP          = 6.0;   % Constrains diastolic decay and compliance
+weights.PP           = 0.0;   % Avoid double-counting SBP and DBP
+weights.dP_PDA       = 1.0;   % Ductal pressure gradient (prevents runaway shunt)
+weights.dP_CoA_peak  = 0.0;   % P01 has no measured CoA gradient
+weights.dP_CoA_mean  = 0.0;   % Disabled
+weights.Q_CoA_frac   = 0.0;   % Disabled
+weights.Qp_Qs        = 0.0;   % Enable only when clinically measured
+weights.EF_lv        = 0.0;   % Enable only when clinically measured
+weights.EDV_lv       = 0.0;   % Enable only when clinically measured
+weights.parameter_prior = 0.05; % Weak regularization for identifiability
+weights.primary_barrier  = 100.0; % Strong penalty beyond 10% MAP/SV error
 
-weights.parameter_prior = 0.05;
-
-%% A5. Fixed CoA geometry (used if stenosis_pct / coa_length_mm NOT in opt_param_names)
-default_stenosis_pct   =  0.1;   % [%]  — starting geometry
-default_coa_length_mm  =  5.0;   % [mm] — mid-range scenario
+%% A5. Fixed CoA geometry (OFF)
+% default_stenosis_pct   =  0.1;   % [%]  — starting geometry
+% default_coa_length_mm  =  5.0;   % [mm] — mid-range scenario
 
 %% A6. Solver settings
-n_warmup = 15;    % Longer settling period for a smoother objective
-n_report = 3;     % Reporting cycles used to calculate outputs
+n_warmup = 8;    % Longer settling period for a smoother objective
+n_report = 2;     % Reporting cycles used to calculate outputs
 penalty  = 1e6;   % Objective value returned on ODE/build failure
 
 %% A7. fmincon options
@@ -126,20 +127,19 @@ fmincon_opts = optimoptions('fmincon', ...
     'Algorithm',              'interior-point', ...
     'HessianApproximation',   'lbfgs', ...
     'Display',                'iter', ...
-    'MaxIterations',          80, ...
+    'MaxIterations',          300, ...
     'MaxFunctionEvaluations', 5000, ...
-    'OptimalityTolerance',    1e-4, ...
-    'StepTolerance',          1e-6, ...
+    'OptimalityTolerance',    1e-7, ...
+    'StepTolerance',          1e-8, ...
     'FiniteDifferenceType',   'central', ...
     'FiniteDifferenceStepSize', 1e-3, ...
     'ScaleProblem',           true, ...
     'OutputFcn',              @optimization_output_callback);
 
-%% A8. Output directory
-results_dir = fullfile('results', 'optimization');
-if ~exist(results_dir, 'dir')
-    mkdir(results_dir);
-end
+%% A8. Output directory (OFF)
+% results_dir = fullfile('results', 'optimization');
+% if ~exist(results_dir, 'dir')
+%    mkdir(results_dir);
 
 % =========================================================================
 %  STEP 1 — LOAD PATIENT DATA (non-interactive)
@@ -148,6 +148,15 @@ fprintf('STEP 1: Loading patient data...\n');
 
 patient_table = readtable(csv_path);
 row = patient_table(patient_idx, :);
+
+clinical.patient_id         = row.PatientID{1};
+if ~ismember(string(clinical.patient_id), ["P01", "P02"])
+    error('This PDA-only optimizer is configured for P01 and P02.');
+end
+results_dir = fullfile(fileparts(mfilename('fullpath')), 'results', 'optimization');
+if ~isfolder(results_dir)
+    mkdir(results_dir);
+end
 
 clinical.patient_id         = row.PatientID{1};
 clinical.age_days           = row.Age(1);
@@ -285,8 +294,6 @@ assert(all(ub > lb), 'Every upper bound must be greater than its lower bound.');
 opt_config.param_names   = opt_param_names;
 opt_config.fixed_params  = params_base;
 opt_config.clinical      = clinical;
-opt_config.stenosis_pct  = default_stenosis_pct;
-opt_config.coa_length_mm = default_coa_length_mm;
 opt_config.weights       = weights;
 opt_config.n_warmup      = n_warmup;
 opt_config.n_report      = n_report;
@@ -298,7 +305,11 @@ x0 = zeros(length(opt_param_names), 1);
 for k = 1:length(opt_param_names)
     pname = opt_param_names{k};
     switch pname
-        case 'R_systemic',    x0(k) = params_base.R_systemic;
+        case 'R_total'
+            x0(k) = params_base.R_ao + params_base.R_systemic;
+        case 'arterial_fraction'
+            x0(k) = params_base.R_ao / ...
+                (params_base.R_ao + params_base.R_systemic);
         case 'C_sys',         x0(k) = params_base.C_sys;
         case 'Emax_lv',       x0(k) = params_base.Emax_lv;
         case 'R_shunt_pda',   x0(k) = params_base.R_shunt_pda;
@@ -310,12 +321,12 @@ for k = 1:length(opt_param_names)
     x0(k) = max(lb(k), min(ub(k), x0(k)));
 end
 
-% Baseline-centred weak prior used to stabilize the expanded parameter set.
+% Use the baseline as the reference for the parameter prior.
 opt_config.x_reference = x0;
 opt_config.lb = lb;
 opt_config.ub = ub;
 
-% Normalize physical parameters x to optimizer variables z in [0,1].
+% Convert the baseline starting point to normalized optimizer coordinates.
 z0 = (x0 - lb) ./ (ub - lb);
 to_physical = @(z) lb + z .* (ub - lb);
 
@@ -332,7 +343,7 @@ fprintf('\n');
 % =========================================================================
 fprintf('STEP 4: Running baseline simulation (pre-optimization)...\n');
 
-[J_baseline, baseline_outputs] = objective_lbfgsb_pda_coa(x0, opt_config);
+[J_baseline, baseline_outputs] = objective_lbfgsb_pda_only(x0, opt_config);
 fprintf('  Baseline objective J = %.6f\n\n', J_baseline);
 
 if isempty(baseline_outputs)
@@ -352,7 +363,7 @@ OPT_HISTORY_X   = z0';         % Store normalized parameter history
 OPT_HISTORY_J   = J_baseline;  % 1 × 1
 OPT_ITER_COUNT  = 0;
 
-obj_func = @(z) objective_lbfgsb_pda_coa( ...
+obj_func = @(z) objective_lbfgsb_pda_only( ...
     to_physical(z), opt_config);
 
 t_opt_start = tic;
@@ -390,16 +401,14 @@ J_history = OPT_HISTORY_J;
 % =========================================================================
 fprintf('STEP 6: Running final simulation with optimized parameters...\n');
 
-[J_final, opt_outputs] = objective_lbfgsb_pda_coa(x_opt, opt_config);
+[J_final, opt_outputs] = objective_lbfgsb_pda_only(x_opt, opt_config);
 fprintf('  Final objective J = %.6f  (improvement: %.2f%%)\n\n', ...
     J_final, 100 * (J_baseline - J_final) / max(J_baseline, eps));
 
 if isempty(opt_outputs)
-    warning('RUN_LBFGSB: Post-optimization simulation failed. Reporting x_opt only.');
+    error('PDA-only final simulation failed. No new optimization result was saved.');
 end
-
-% Also build the optimized params struct for full simulation/reporting
-[params_opt, stenosis_opt, coa_length_opt] = apply_optimized_params(x_opt, opt_config);
+params_opt = opt_outputs.params;
 
 % =========================================================================
 %  STEP 7 — SAVE RESULTS TO CSV
@@ -451,7 +460,7 @@ mat_path = fullfile(results_dir, 'optimization_workspace.mat');
 save(mat_path, 'x_opt', 'x0', 'z_opt', 'z0', ...
     'J_opt', 'J_baseline', 'J_final', ...
     'x_history', 'z_history', 'J_history', 'opt_config', 'clinical', 'params_opt', ...
-    'stenosis_opt', 'coa_length_opt', 'baseline_outputs', 'opt_outputs', ...
+    'baseline_outputs', 'opt_outputs', ...
     'objective_mode', 'weights', 'primary_optimization_metrics', ...
     'objective_breakdown_baseline', 'objective_breakdown_final');
 fprintf('  Saved: %s\n\n', mat_path);
@@ -495,9 +504,6 @@ dbp_pre  = def_nan(baseline_outputs, 'P_ao_dia');
 dbp_post = def_nan(opt_outputs,      'P_ao_dia');
 pda_pre  = def_nan(baseline_outputs, 'dP_PDA_peak');
 pda_post = def_nan(opt_outputs,      'dP_PDA_peak');
-pp_pre   = def_nan(baseline_outputs, 'PP');
-pp_post  = def_nan(opt_outputs,      'PP');
-clinical_pp = clinical.P_ao_sys_mmHg - clinical.P_ao_dia_mmHg;
 
 map_err_pre  = 100 * (map_pre  - clinical.P_ao_mean_mmHg) / max(abs(clinical.P_ao_mean_mmHg), 1.0);
 map_err_post = 100 * (map_post - clinical.P_ao_mean_mmHg) / max(abs(clinical.P_ao_mean_mmHg), 1.0);
@@ -506,7 +512,6 @@ sv_err_post  = 100 * (sv_post  - clinical.SV_mL)          / max(abs(clinical.SV_
 sbp_err_post = 100 * (sbp_post - clinical.P_ao_sys_mmHg)  / max(abs(clinical.P_ao_sys_mmHg), 1.0);
 dbp_err_post = 100 * (dbp_post - clinical.P_ao_dia_mmHg)  / max(abs(clinical.P_ao_dia_mmHg), 1.0);
 pda_err_post = 100 * (pda_post - clinical.dP_pda_mmHg)    / max(abs(clinical.dP_pda_mmHg), 0.5);
-pp_err_post  = 100 * (pp_post  - clinical_pp)              / max(abs(clinical_pp), 1.0);
 
 fprintf('  %-10s  %12s  %12s  %12s  %14s\n', ...
     'Target', 'Clinical', 'Pre-Opt', 'Post-Opt', 'Error Post-Opt');
@@ -520,19 +525,11 @@ fprintf('  %-10s  %12.2f  %12.2f  %12.2f  %13.2f%%\n', ...
 fprintf('  %-10s  %12.2f  %12.2f  %12.2f  %13.2f%%\n', ...
     'DBP', clinical.P_ao_dia_mmHg, dbp_pre, dbp_post, dbp_err_post);
 fprintf('  %-10s  %12.2f  %12.2f  %12.2f  %13.2f%%\n', ...
-    'PP', clinical_pp, pp_pre, pp_post, pp_err_post);
-fprintf('  %-10s  %12.2f  %12.2f  %12.2f  %13.2f%%\n', ...
     'dP PDA', clinical.dP_pda_mmHg, pda_pre, pda_post, pda_err_post);
 fprintf('  %s\n', repmat('-', 1, 66));
 fprintf('\n');
 fprintf('  Objective J:    Baseline = %.6f  |  Final = %.6f\n', J_baseline, J_final);
 fprintf('  Improvement:    %.2f%%\n', 100*(J_baseline - J_final)/max(J_baseline,eps));
-fprintf('\n');
-fprintf('  Optimized parameters:\n');
-fprintf('    stenosis_pct  = %.2f%%\n', stenosis_opt);
-fprintf('    coa_length_mm = %.2f mm  (fixed geometry; not optimized)\n', coa_length_opt);
-fprintf('\n');
-fprintf('  Expanded physiological targets and weak parameter priors were used.\n');
 fprintf('\n');
 fprintf('  Results saved to: %s/\n', results_dir);
 fprintf('=========================================================================\n');

@@ -1,0 +1,2 @@
+PatientID,Scenario,Stenosis_pct,Length_mm,Length_category,DeltaP_peak_mmHg,DeltaP_mean_sys_mmHg,Q_coa_fraction,Predicted_severity,MAP_mmHg,CO_Lmin,SV_mL,EF_pct,Qp_Qs
+P02,PDA Only,NaN,NaN,N/A,0,0,NaN,No CoA,38.8731818126059,0.412169050181269,2.78492601473831,67.3313786646742,0.99999101620696
