@@ -314,6 +314,7 @@ fprintf('STEP 6: Generating figures...\n');
 
 plot_results(t_sol_pda, X_sol_pda, results_pda, coa_scenarios, clinical.patient_id, params_pda);
 
+
 if is_pda_only
     % Report lesion-specific gradients by convention for the PDA-only circuit.
     results_pda.model.DeltaP_coa_peak = 0;
@@ -429,12 +430,21 @@ end
 % =========================================================================
 fprintf('STEP 9: Saving LPM results...\n');
 
-results_dir_lpm = fullfile('results', 'lpm');
+results_dir_lpm = fullfile(fileparts(mfilename('fullpath')), 'results', 'lpm');
 if ~exist(results_dir_lpm, 'dir')
     mkdir(results_dir_lpm);
 end
 
 patient_id_safe = strrep(clinical.patient_id, ' ', '_');
+
+if exist('fig_primary', 'var') && isgraphics(fig_primary, 'figure')
+    primary_png = fullfile(results_dir_lpm, ...
+        sprintf('%s_Primary_LPM_Outputs_MAP_SV.png', patient_id_safe));
+
+    drawnow;
+    exportgraphics(fig_primary, primary_png, 'Resolution', 300);
+    fprintf('  Saved MAP/SV figure: %s\n', primary_png);
+end
 
 if strcmp(disease_mode, 'PDA_only')
 
