@@ -35,9 +35,6 @@ params = opt_config.fixed_params;
 clinical = opt_config.clinical;
 w = opt_config.weights;
 
-stenosis_pct  = opt_config.stenosis_pct;
-coa_length_mm = opt_config.coa_length_mm;
-
 for k = 1:length(opt_config.param_names)
     pname = opt_config.param_names{k};
     val   = x_opt(k);
@@ -84,32 +81,19 @@ if params.R_systemic  <= 0 || params.C_sys      <= 0 || ...
     return;
 end
 
-%% 3. Build CoA parameter struct (calls existing, unmodified function)
-% -----------------------------------------------------------------------
+%% 3. Integrate the PDA-only ODE system
 try
-    % Suppress console output from build_coa_params during iteration
-    evalc('params_coa = build_coa_params(params, clinical, stenosis_pct, coa_length_mm);');
-catch ME
-    % build_coa_params validation failed (e.g., stenosis out of range)
-    J          = opt_config.penalty;
-    sim_outputs = [];
-    return;
-end
-
-%% 4. Integrate ODE system (calls existing, unmodified solver)
-% -----------------------------------------------------------------------
-try
-    rhs = @(t, X) system_rhs_pda_coa(t, X, params_coa);
+    rhs = @(t, X) system_rhs_pda(t, X, params);
 
     solver_opts = odeset( ...
     'RelTol', 1e-7, ...
     'AbsTol', 1e-8, ...
-    'MaxStep', params_coa.T_cardiac / 100);
+    'MaxStep', params.T_cardiac / 100);
 
-    T_cyc  = params_coa.T_cardiac;
+    T_cyc  = params.T_cardiac;
     tspan  = [0, (opt_config.n_warmup + opt_config.n_report) * T_cyc];
 
-    [t_full, X_full] = ode15s(rhs, tspan, params_coa.X0, solver_opts);
+    [t_full, X_full] = ode15s(rhs, tspan, params.X0, solver_opts);
 
     % Extract steady-state reporting window
     t_start_report = opt_config.n_warmup * T_cyc;
@@ -130,6 +114,7 @@ catch ME
     sim_outputs = [];
     return;
 end
+
 
 %% 5. Compute clinical indices (calls existing, unmodified function)
 % -----------------------------------------------------------------------
@@ -279,18 +264,6 @@ if w_prior > 0 && isfield(opt_config, 'x_reference') && ...
     objective_breakdown.parameter_prior.weighted_contribution = contribution;
 end
 
-% --- CoA Peak Gradient (dP_CoA_peak) ---
-clin_dP_CoA = clinical.dP_coa_mmHg;
-sim_dP_CoA  = m.DeltaP_coa_peak;
-if w.dP_CoA_peak > 0 && isfinite(clin_dP_CoA) && clin_dP_CoA > 0 && isfinite(sim_dP_CoA)
-    norm_dP_CoA = max(abs(clin_dP_CoA), 1.0);
-    err_dP_CoA  = (sim_dP_CoA - clin_dP_CoA) / norm_dP_CoA;
-    contrib_dP_CoA = w.dP_CoA_peak * err_dP_CoA^2;
-    J = J + contrib_dP_CoA;
-    objective_breakdown.dP_CoA_peak.error = sim_dP_CoA - clin_dP_CoA;
-    objective_breakdown.dP_CoA_peak.weighted_contribution = contrib_dP_CoA;
-end
-
 objective_breakdown.total = J;
 
 %% 7. Pack simulated outputs for caller inspection
@@ -309,11 +282,11 @@ sim_outputs.Qp_Qs                = sim_Qp_Qs;
 sim_outputs.EDV_lv               = sim_EDV;
 sim_outputs.CO_Lmin              = m.CO_Lmin;
 sim_outputs.EF_lv                = m.EF_lv;
-sim_outputs.DeltaP_coa_peak      = m.DeltaP_coa_peak;
-sim_outputs.DeltaP_coa_mean_sys  = m.DeltaP_coa_mean_sys;
-sim_outputs.Q_coa_fraction       = m.Q_coa_fraction;
-sim_outputs.predicted_CoA_severity = m.predicted_CoA_severity;
-sim_outputs.pda_modifier_note    = m.pda_modifier_note;
+sim_outputs.DeltaP_coa_peak      = 0;  % PDA-only reporting convention
+sim_outputs.DeltaP_coa_mean_sys  = 0;
+sim_outputs.Q_coa_fraction       = NaN;
+sim_outputs.predicted_CoA_severity = 'No CoA';
+sim_outputs.pda_modifier_note    = 'PDA-only circuit';
 
 % Objective metadata
 sim_outputs.J                    = J;

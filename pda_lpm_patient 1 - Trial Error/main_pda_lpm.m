@@ -108,10 +108,31 @@ params_pda     = build_patient_params(clinical, params_default);
 %  Fallback source  : results/optimization/optimized_parameters.csv
 %  If neither exists: print warning and continue with baseline parameters.
 % =========================================================================
+pda_fit             = [];
 opt_loaded          = false;   % whether any optimised params were successfully loaded
 applied_params_list = {};      % names of parameters actually written to params_pda
 
-if use_optimized_parameters
+if use_optimized_parameters && is_pda_only
+    opt_workspace = fullfile('results', 'optimization', clinical.patient_id, ...
+        'optimization_workspace.mat');
+    if ~isfile(opt_workspace)
+        error('Run run_lbfgsb_optimization_pda_only for %s first. Missing %s.', ...
+            clinical.patient_id, opt_workspace);
+    end
+    ws_opt = load(opt_workspace, 'clinical', 'objective_mode', 'opt_outputs', 'opt_config');
+    if ~all(isfield(ws_opt, {'clinical', 'objective_mode', 'opt_outputs', 'opt_config'})) || ...
+            ~strcmp(ws_opt.clinical.patient_id, clinical.patient_id) || ...
+            ~strcmp(ws_opt.objective_mode, 'PDA_only') || ...
+            ~all(isfield(ws_opt.opt_outputs, {'params', 't_sol', 'X_sol', 'P_ao_mean', 'SV_lv'}))
+        error('The workspace does not contain a matching PDA-only fit for %s.', clinical.patient_id);
+    end
+    pda_fit = ws_opt.opt_outputs;
+    params_pda = pda_fit.params;
+    applied_params_list = ws_opt.opt_config.param_names;
+    opt_loaded = true;
+    fprintf('  Loaded complete PDA-only fit for %s from %s\n', ...
+        clinical.patient_id, opt_workspace);
+elseif use_optimized_parameters
 
     opt_workspace = fullfile('results', 'optimization', 'optimization_workspace.mat');
     opt_csv_path  = fullfile('results', 'optimization', 'optimized_parameters.csv');
@@ -128,21 +149,8 @@ if use_optimized_parameters
 
             [params_opt_raw, ~, ~] = apply_optimized_params(x_opt_loaded, opt_cfg);
 
-            if strcmp(disease_mode, 'PDA_only')
-                params_pda.Emax_lv    = params_opt_raw.Emax_lv;
-                params_pda.Emin_lv    = params_opt_raw.Emin_lv;
-                params_pda.Emax_rv    = params_opt_raw.Emax_rv;
-                params_pda.Emin_rv    = params_opt_raw.Emin_rv;
-                params_pda.R_systemic = params_opt_raw.R_systemic;
-                applied_params_list   = {'Emax_lv', 'Emin_lv', 'Emax_rv', 'Emin_rv', 'R_systemic'};
-                fprintf('  PDA-only patient detected. Applying optimized PDA/systemic parameters only.\n');
-                fprintf('  Applied optimized parameters: Emax_lv, R_systemic.\n');
-                fprintf('  Ignored CoA parameters for PDA-only mode.\n');
-            else
-                params_pda          = params_opt_raw;
-                applied_params_list = opt_cfg.param_names;
-                fprintf('  Applied all optimised parameters for PDA_CoA mode.\n');
-            end
+            params_pda = params_opt_raw;
+            applied_params_list = opt_cfg.param_names;
             opt_loaded = true;
 
         else
@@ -155,23 +163,14 @@ if use_optimized_parameters
         fprintf('  Workspace .mat not found. Loading from CSV fallback: %s\n', opt_csv_path);
         opt_table = readtable(opt_csv_path);
 
-        [params_pda, applied_params_list, ignored_list] = ...
+        [params_pda, applied_params_list, ~] = ...
             apply_optimized_params_to_lpm(params_pda, opt_table, disease_mode);
 
         opt_loaded = ~isempty(applied_params_list);
 
-        if strcmp(disease_mode, 'PDA_only')
-            fprintf('  PDA-only patient detected. Applying optimized PDA/systemic parameters only.\n');
-            if ~isempty(applied_params_list)
-                fprintf('  Applied optimized parameters: %s\n', strjoin(applied_params_list, ', '));
-            end
-            if ~isempty(ignored_list)
-                fprintf('  Ignored CoA parameters for PDA-only mode.\n');
-            end
-        else
-            if ~isempty(applied_params_list)
-                fprintf('  Applied optimised parameters (PDA_CoA): %s\n', strjoin(applied_params_list, ', '));
-            end
+        if opt_loaded
+            fprintf('  Applied optimised parameters (PDA_CoA): %s\n', ...
+                strjoin(applied_params_list, ', '));
         end
 
     else
@@ -216,16 +215,28 @@ fprintf('%s\n\n', repmat('-', 1, 44));
 %  STEP 4 — SIMULATE PDA-ONLY BASELINE
 %  Always uses system_rhs_pda.m (no CoA module) regardless of disease mode.
 % =========================================================================
-fprintf('STEP 4: Simulating PDA-only cardiovascular model (baseline)...\n');
-
-rhs_pda     = @(t, X) system_rhs_pda(t, X, params_pda);
-n_warmup    = 8;    % Warm-up cycles before reporting (transient settling)
-n_report    = 2;    % Steady-state cycles to analyse
-
-[t_sol_pda, X_sol_pda] = integrate_system(rhs_pda, params_pda, n_warmup, n_report);
-
+n_warmup = 8;
+n_report = 2;
+if isempty(pda_fit)
+    fprintf('STEP 4: Simulating PDA-only baseline...\n');
+    rhs_pda = @(t, X) system_rhs_pda(t, X, params_pda);
+    [t_sol_pda, X_sol_pda] = integrate_system(rhs_pda, params_pda, n_warmup, n_report);
+    pda_label = 'PDA Only (Baseline)';
+else
+    fprintf('STEP 4: Reporting the saved PDA-only optimization simulation...\n');
+    t_sol_pda = pda_fit.t_sol;
+    X_sol_pda = pda_fit.X_sol;
+    pda_label = 'PDA Only (Optimized)';
+end
 results_pda = compute_clinical_indices(t_sol_pda, X_sol_pda, params_pda, ...
-                                       clinical, 'PDA Only (Baseline)');
+                                       clinical, pda_label);
+if ~isempty(pda_fit)
+    agreement_error = [results_pda.model.P_ao_mean - pda_fit.P_ao_mean, ...
+                       results_pda.model.SV_lv - pda_fit.SV_lv];
+    if any(~isfinite(agreement_error)) || any(abs(agreement_error) > 1e-6)
+        error('MAP/SV differ from the saved fit. Check compute_clinical_indices and rerun optimization.');
+    end
+end
 
 %% =========================================================================
 %  STEP 5 — VIRTUAL CoA SCENARIOS (PDA_CoA patients only)

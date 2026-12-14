@@ -109,9 +109,9 @@ weights.EF_lv        = 0.0;   % Enable only when clinically measured
 weights.EDV_lv       = 0.0;   % Enable only when clinically measured
 weights.parameter_prior = 0.1; % Weak regularization for identifiability
 
-%% A5. Fixed CoA geometry (used if stenosis_pct / coa_length_mm NOT in opt_param_names)
-default_stenosis_pct   =  0.1;   % [%]  — starting geometry
-default_coa_length_mm  =  5.0;   % [mm] — mid-range scenario
+%% A5. Fixed CoA geometry (OFF)
+% default_stenosis_pct   =  0.1;   % [%]  — starting geometry
+% default_coa_length_mm  =  5.0;   % [mm] — mid-range scenario
 
 %% A6. Solver settings
 n_warmup = 15;    % Longer settling period for a smoother objective
@@ -133,11 +133,10 @@ fmincon_opts = optimoptions('fmincon', ...
     'ScaleProblem',           true, ...
     'OutputFcn',              @optimization_output_callback);
 
-%% A8. Output directory
-results_dir = fullfile('results', 'optimization');
-if ~exist(results_dir, 'dir')
-    mkdir(results_dir);
-end
+%% A8. Output directory (OFF)
+% results_dir = fullfile('results', 'optimization');
+% if ~exist(results_dir, 'dir')
+%    mkdir(results_dir);
 
 % =========================================================================
 %  STEP 1 — LOAD PATIENT DATA (non-interactive)
@@ -146,6 +145,15 @@ fprintf('STEP 1: Loading patient data...\n');
 
 patient_table = readtable(csv_path);
 row = patient_table(patient_idx, :);
+
+clinical.patient_id         = row.PatientID{1};
+if ~ismember(string(clinical.patient_id), ["P01", "P02"])
+    error('This PDA-only optimizer is configured for P01 and P02.');
+end
+results_dir = fullfile('results', 'optimization', clinical.patient_id);
+if ~isfolder(results_dir)
+    mkdir(results_dir);
+end
 
 clinical.patient_id         = row.PatientID{1};
 clinical.age_days           = row.Age(1);
@@ -393,11 +401,9 @@ fprintf('  Final objective J = %.6f  (improvement: %.2f%%)\n\n', ...
     J_final, 100 * (J_baseline - J_final) / max(J_baseline, eps));
 
 if isempty(opt_outputs)
-    warning('RUN_LBFGSB: Post-optimization simulation failed. Reporting x_opt only.');
+    error('PDA-only final simulation failed. No new optimization result was saved.');
 end
-
-% Also build the optimized params struct for full simulation/reporting
-[params_opt, stenosis_opt, coa_length_opt] = apply_optimized_params(x_opt, opt_config);
+params_opt = opt_outputs.params;
 
 % =========================================================================
 %  STEP 7 — SAVE RESULTS TO CSV
