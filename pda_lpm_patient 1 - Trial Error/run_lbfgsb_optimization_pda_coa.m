@@ -82,12 +82,12 @@ opt_param_names = {
 %  Physiological neonatal bounds (matching allometric scaling ranges).
 opt_bounds = [
 %   Lower    Upper
-    3.0,     20.0   % Emax_lv      [mmHg/mL]
-    1.0,     15.0   % R_systemic   [mmHg·s/mL]
-    0.5,     20.0   % R_shunt_pda  [mmHg·s/mL]
-    0.05,    1.0    % R_pa         [mmHg·s/mL]
+    5.0,     40.0   % Emax_lv      [mmHg/mL]
+    1.0,     20.0   % R_systemic   [mmHg·s/mL]
+    1.0,     15.0   % R_shunt_pda  [mmHg·s/mL]
+    0.05,    12.0   % R_pa         [mmHg·s/mL]
     0.05,    0.5    % C_sys        [mL/mmHg]
-    0.0001,  0.002  % C_ao         [mL/mmHg]
+    0.0001,  0.003  % C_ao         [mL/mmHg]
 ];
 
 %% A4. Objective mode and weights
@@ -96,26 +96,27 @@ primary_optimization_metrics = {'MAP', 'SV', 'SBP', 'DBP', 'dP_PDA', ...
     'dP_CoA_peak', 'Qp_Qs', 'EF_lv', 'EDV_lv'};
 
 weights.MAP          = 10.0;  % Primary systemic pressure target
-weights.SV           = 6.0;   % Primary stroke volume target
-weights.SBP          = 4.0;   % Constrains systolic peak and elastance
-weights.DBP          = 4.0;   % Constrains diastolic decay and compliance
+weights.SV           = 20.0;   % Primary stroke volume target
+weights.SBP          = 6.0;   % Constrains systolic peak and elastance
+weights.DBP          = 6.0;   % Constrains diastolic decay and compliance
 weights.PP           = 0.0;   % Avoid double-counting SBP and DBP
-weights.dP_PDA       = 3.0;   % Ductal pressure gradient (prevents runaway shunt)
+weights.dP_PDA       = 1.0;   % Ductal pressure gradient (prevents runaway shunt)
 weights.dP_CoA_peak  = 0.0;   % P01 has no measured CoA gradient
 weights.dP_CoA_mean  = 0.0;   % Disabled
 weights.Q_CoA_frac   = 0.0;   % Disabled
 weights.Qp_Qs        = 0.0;   % Enable only when clinically measured
 weights.EF_lv        = 0.0;   % Enable only when clinically measured
 weights.EDV_lv       = 0.0;   % Enable only when clinically measured
-weights.parameter_prior = 0.1; % Weak regularization for identifiability
+weights.parameter_prior = 0.05; % Weak regularization for identifiability
+weights.primary_barrier  = 100.0; % Strong penalty beyond 10% MAP/SV error
 
 %% A5. Fixed CoA geometry (OFF)
 % default_stenosis_pct   =  0.1;   % [%]  — starting geometry
 % default_coa_length_mm  =  5.0;   % [mm] — mid-range scenario
 
 %% A6. Solver settings
-n_warmup = 15;    % Longer settling period for a smoother objective
-n_report = 3;     % Reporting cycles used to calculate outputs
+n_warmup = 8;    % Longer settling period for a smoother objective
+n_report = 2;     % Reporting cycles used to calculate outputs
 penalty  = 1e6;   % Objective value returned on ODE/build failure
 
 %% A7. fmincon options
@@ -126,8 +127,8 @@ fmincon_opts = optimoptions('fmincon', ...
     'Display',                'iter', ...
     'MaxIterations',          300, ...
     'MaxFunctionEvaluations', 5000, ...
-    'OptimalityTolerance',    1e-4, ...
-    'StepTolerance',          1e-6, ...
+    'OptimalityTolerance',    1e-7, ...
+    'StepTolerance',          1e-8, ...
     'FiniteDifferenceType',   'central', ...
     'FiniteDifferenceStepSize', 1e-3, ...
     'ScaleProblem',           true, ...
@@ -523,12 +524,6 @@ fprintf('  %s\n', repmat('-', 1, 66));
 fprintf('\n');
 fprintf('  Objective J:    Baseline = %.6f  |  Final = %.6f\n', J_baseline, J_final);
 fprintf('  Improvement:    %.2f%%\n', 100*(J_baseline - J_final)/max(J_baseline,eps));
-fprintf('\n');
-fprintf('  Optimized parameters:\n');
-fprintf('    stenosis_pct  = %.2f%%\n', stenosis_opt);
-fprintf('    coa_length_mm = %.2f mm  (fixed geometry; not optimized)\n', coa_length_opt);
-fprintf('\n');
-fprintf('  Expanded physiological targets and weak parameter priors were used.\n');
 fprintf('\n');
 fprintf('  Results saved to: %s/\n', results_dir);
 fprintf('=========================================================================\n');
